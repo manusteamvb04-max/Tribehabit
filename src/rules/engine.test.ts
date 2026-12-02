@@ -48,7 +48,8 @@ test('jefe: el escudo impide bajar del 50% hasta usar 2 categorías', () => {
   let s = withEnemy(100, 0, { boss: true, shieldAt: 0.5, categoriesNeeded: 2 }); const hp: number[] = [];
   for (let i = 0; i < 3; i++) { const r = L(s, { opId: 'o' + i, activityId: 'a' + i, category: 'A' }); s = r.state; hp.push(s.enemy!.hp); }
   assert.deepEqual(hp, [76, 52, 50]);
-  s = L(s, { opId: 'ob', activityId: 'ab', category: 'B' }).state; assert.equal(s.enemy!.hp, 26);
+  // Tras 4 actividades el personaje ya es nivel 2 (100 XP), así que el ataque base sube a 25.
+  s = L(s, { opId: 'ob', activityId: 'ab', category: 'B' }).state; assert.equal(s.enemy!.hp, 25);
 });
 test('tienda: comprar descuenta, sin saldo falla y vender da pérdida', () => {
   const s = newState(); s.character.gold = 100;
