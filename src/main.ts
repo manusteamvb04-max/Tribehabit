@@ -2,7 +2,7 @@ import './style.css';
 import { load, save, defaults, demoData, CLASSES, CATEGORIES, ENEMIES, DAYS, exportJson, importJson, activeProfile, switchProfile } from './store.ts';
 import type { AppData, Activity, ActType } from './store.ts';
 import { addProgress, undoLast, processPending, applyOp, doRest, startEncounter, keyFor, today, isScheduled, changeClassData, reduction } from './game.ts';
-import { xpForNext, attackStat, defenseStat, castSkill, buyItem, sellItem, equipItem, unequipItem, usePotion, setFamiliar } from './rules/engine.ts';
+import { xpForNext, attackStat, defenseStat, castSkill, buyItem, sellItem, equipItem, unequipItem, usePotion, setFamiliar, simulateSkill } from './rules/engine.ts';
 import { CONFIG } from './rules/config.ts';
 import type { Difficulty, ClassId, Mode, Familiar } from './rules/config.ts';
 import { SKILLS, EFFECT_DEFS, passives } from './rules/skills.ts';
@@ -58,14 +58,16 @@ function viewAventura() {
 
 function viewHeroe() {
   const c = data.state.character; const cl = CLASSES[c.classId]; const g = gearStats(data.state.equipment); const p = passives(c.classId, c.familiar, data.settings.mode);
-  const en = data.state.enemy;
+  const en = data.state.enemy; const rel = data.settings.mode === 'relajado';
   const skills = SKILLS.filter(s => s.classId === c.classId).map(s => {
-    const ready = data.state.effects.some(e => e.id === s.effect) ; const can = c.resource >= s.cost && !ready;
+    const locked = c.level < s.unlock; const ready = !!s.effect && data.state.effects.some(e => e.id === (rel && s.defensive ? 'radiant' : s.effect));
+    const can = !locked && c.resource >= s.cost && !ready;
     const est = s.effect === 'furtive' ? (en && !en.defeated ? ` Bonificación ahora: +${en.hp > en.maxHp / 2 ? 50 : 25}%.` : ' Sin enemigo activo: no se consumirá.') : '';
-    return `<div class='card'><strong>${esc(s.name)}</strong> · coste ${s.cost} ${cl.resource}<p class='hint'>${esc(s.desc)}${est}</p><button data-act='cast' data-id='${s.id}' ${can ? '' : 'disabled'}>${ready ? 'Preparada' : 'Preparar'}</button></div>`;
+    const alt = rel && s.defensive ? ' Modo Relajado: prepara Impulso ofensivo (+20% de daño en el siguiente ataque).' : '';
+    return `<div class='card' ${locked ? "style='opacity:.65'" : ''}><strong>${esc(s.name)}</strong> · coste ${s.cost} ${cl.resource}${locked ? ` · se desbloquea en el nivel ${s.unlock}` : ''}<p class='hint'>${esc(s.desc)}${est}${alt}</p><div class='row'><button data-act='cast' data-id='${s.id}' ${can ? '' : 'disabled'}>${ready ? 'Preparada' : 'Preparar'}</button><button class='ghost' data-act='sim' data-id='${s.id}'>Probar en entrenamiento</button></div></div>`;
   }).join('');
   const eq = Object.entries(data.state.equipment).map(([slot, id]) => `<li>${esc(slot)}: ${esc(ITEMS.find(i => i.id === id)?.name ?? id)} <button class='ghost' data-act='unequip' data-id='${slot}'>Quitar</button></li>`).join('');
-  return `<h2>Héroe</h2>${header()}<div class='card'><h3>Combate</h3><p>Ataque: ${attackStat(c.level, g.attack)} (base ${CONFIG.attackFormula.base} + nivel × ${CONFIG.attackFormula.perLevel} + equipo ${g.attack})</p><p>Defensa: ${defenseStat(c.level, g.defense)} (nivel × ${CONFIG.attackFormula.defensePerLevel} redondeado abajo + equipo ${g.defense})</p><p>Reducción de daño total: ${reduction(data)}% (máximo ${CONFIG.health.maxReductionPct}%)</p><p>Puntos de habilidad: ${c.skillPoints} (el árbol de talentos llega en la fase 2)</p></div><div class='card'><h3>Pasiva: ${esc(p.name)}</h3><p>${esc(p.desc)}</p></div><h3>Habilidad activa</h3>${skills}<h3>Preparadas</h3>${effectsHtml()}<div class='card'><h3>Equipo</h3><ul class='log'>${eq || '<li>Nada equipado</li>'}</ul></div><p class='hint'>Segunda activa, definitiva, especializaciones y talentos: pendientes (fase 2).</p>`;
+  return `<h2>Héroe</h2>${header()}<div class='card'><h3>Combate</h3><p>Ataque: ${attackStat(c.level, g.attack)} (base ${CONFIG.attackFormula.base} + nivel × ${CONFIG.attackFormula.perLevel} + equipo ${g.attack})</p><p>Defensa: ${defenseStat(c.level, g.defense)} (nivel × ${CONFIG.attackFormula.defensePerLevel} redondeado abajo + equipo ${g.defense})</p><p>Reducción de daño total: ${reduction(data)}% (máximo ${CONFIG.health.maxReductionPct}%)</p><p>Puntos de habilidad: ${c.skillPoints} (el árbol de talentos llega en el bloque B)</p></div><div class='card'><h3>Pasiva: ${esc(p.name)}</h3><p>${esc(p.desc)}</p></div><h3>Habilidades</h3><p class='hint'>Activas en los niveles 1 y 3; definitiva en el nivel 15. Las bonificaciones de daño se suman y el total adicional tiene un tope del 100%. Puedes probar cualquiera en el entrenamiento sin cambiar tus datos.</p>${skills}<h3>Preparadas</h3>${effectsHtml()}<div class='card'><h3>Equipo</h3><ul class='log'>${eq || '<li>Nada equipado</li>'}</ul></div><p class='hint'>Especializaciones, talentos y automatización: pendientes (bloques B y C).</p>`;
 }
 
 function viewTienda() {
@@ -133,6 +135,7 @@ app.addEventListener('click', ev => {
   else if (act === 'rest') commit(doRest(data), 'Has recuperado fuerzas.');
   else if (act === 'enc') { const e = data.state.enemy; if (e && !e.defeated && !confirm('Ya tienes un enemigo activo. ¿Cambiar de encuentro? Se pierde el progreso de ese enemigo.')) return; commit(startEncounter(data, id), 'Encuentro iniciado'); }
   else if (act === 'cast') op((s, o, m, at) => castSkill(s, o, id, m, at));
+  else if (act === 'sim') { msg = simulateSkill(data.state, id, data.settings.mode); render(); }
   else if (act === 'buy') op((s, o, _m, at) => buyItem(s, o, id, at));
   else if (act === 'sell') op((s, o, _m, at) => sellItem(s, o, id, at));
   else if (act === 'equip') op((s, o, _m, at) => equipItem(s, o, id, at));
