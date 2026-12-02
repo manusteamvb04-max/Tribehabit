@@ -27,7 +27,7 @@ export const defenseStat = (level: number, gear = 0) => Math.floor(level * CONFI
 
 export function recalcMaxHp(c: Character) {
   const base = CONFIG.hp.base + CONFIG.hp.perLevel * (c.level - 1) + c.maxHpFlat;
-  const nm = Math.max(1, Math.round(base * (1 + c.maxHpPct / 100)));
+  const nm = Math.max(1, Math.round((base * (100 + c.maxHpPct)) / 100));
   const ratio = c.maxHp > 0 ? c.hp / c.maxHp : 0;
   c.maxHp = nm; c.hp = Math.min(nm, Math.round(nm * ratio));
 }
