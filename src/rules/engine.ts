@@ -1,4 +1,5 @@
-import { CONFIG, Difficulty } from "./config.ts";
+import { CONFIG } from "./config.ts";
+import type { Difficulty } from "./config.ts";
 
 export interface Character {
   level: number; xp: number; gold: number; hp: number; maxHp: number; barrier: number;
