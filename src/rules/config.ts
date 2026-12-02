@@ -1,4 +1,7 @@
-export type Difficulty = "facil" | "media" | "dificil" | "epica";
+export type Difficulty = 'facil' | 'media' | 'dificil' | 'epica';
+export type ClassId = 'guerrero' | 'mago' | 'explorador' | 'guardian' | 'picaro' | 'invocador';
+export type Mode = 'relajado' | 'aventura' | 'desafio';
+export type Familiar = 'lobo' | 'golem' | 'luciernaga';
 export const CONFIG = {
   rewards: {
     facil: { xp: 10, gold: 5, enemyDamage: 8 },
@@ -14,4 +17,7 @@ export const CONFIG = {
   combat: { maxExtraDamagePct: 100, maxPenetrationPct: 100 },
   health: { dailyPenaltyBudgetPct: 20, maxReductionPct: 70, maxBarrierPct: 25, exhaustedRecoveryPct: 25 },
   attackFormula: { perLevel: 1, base: 5, defensePerLevel: 0.5 },
+  hp: { base: 50, perLevel: 5 },
+  shop: { sellRatioPct: 40 },
+  routine: { maxCatchUpDays: 7 },
 };

@@ -1,130 +1,153 @@
-import "./style.css";
-import { AppData, load, save, defaults, CLASSES, CATEGORIES, ENEMIES, Activity, ClassId, Mode, exportJson, importJson } from "./store.ts";
-import { addProgress, undoLast, processPending, doRest, startEncounter, keyFor, today } from "./game.ts";
-import { xpForNext, attackStat, defenseStat } from "./rules/engine.ts";
-import { CONFIG, Difficulty } from "./rules/config.ts";
+import './style.css';
+import { load, save, defaults, demoData, CLASSES, CATEGORIES, ENEMIES, DAYS, exportJson, importJson, activeProfile, switchProfile } from './store.ts';
+import type { AppData, Activity, ActType } from './store.ts';
+import { addProgress, undoLast, processPending, applyOp, doRest, startEncounter, keyFor, today, isScheduled, changeClassData, reduction } from './game.ts';
+import { xpForNext, attackStat, defenseStat, castSkill, buyItem, sellItem, equipItem, unequipItem, usePotion, setFamiliar } from './rules/engine.ts';
+import { CONFIG } from './rules/config.ts';
+import type { Difficulty, ClassId, Mode, Familiar } from './rules/config.ts';
+import { SKILLS, EFFECT_DEFS, passives } from './rules/skills.ts';
+import { ITEMS, gearStats } from './rules/items.ts';
 
 let data: AppData = load();
-let tab = "hoy"; let msg = "";
-const app = document.getElementById("app")!;
-const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
-const DIFF: Record<Difficulty, string> = { facil: "Fácil", media: "Media", dificil: "Difícil", epica: "Épica" };
-const MODES: Record<Mode, string> = { relajado: "Relajado (sin daño)", aventura: "Aventura (moderado)", desafio: "Desafío (mayor, siempre limitado)" };
+let tab = 'hoy'; let msg = ''; let menuId = '';
+const app = document.getElementById('app')!;
+const esc = (s: string) => s.split('&').join('&amp;').split('<').join('&lt;').split('>').join('&gt;').split(String.fromCharCode(34)).join('&quot;').split(String.fromCharCode(39)).join('&#39;');
+const DIFF: Record<Difficulty, string> = { facil: 'Fácil', media: 'Media', dificil: 'Difícil', epica: 'Épica' };
+const MODES: Record<Mode, string> = { relajado: 'Relajado (sin daño)', aventura: 'Aventura (moderado)', desafio: 'Desafío (mayor, siempre limitado)' };
+const TYPES: Record<ActType, string> = { habit: 'Hábito', routine: 'Rutina', task: 'Tarea' };
 
-function commit(nd: AppData, m = "") { data = nd; msg = m; save(data); render(); }
-const bar = (v: number, max: number, cls: string, label: string) => `<div class="bar ${cls}" role="progressbar" aria-label="${label}" aria-valuenow="${Math.round(v)}" aria-valuemax="${max}"><span style="width:${Math.min(100, (v / Math.max(1, max)) * 100)}%"></span><em>${label}: ${Math.round(v)}/${max}</em></div>`;
+function commit(nd: AppData, m = '') { data = nd; msg = m; save(data); render(); }
+const bar = (v: number, max: number, cls: string, label: string) => `<div class='bar ${cls}' role='progressbar' aria-label='${label}' aria-valuenow='${Math.round(v)}' aria-valuemax='${max}'><span style='width:${Math.min(100, (v / Math.max(1, max)) * 100)}%'></span><em>${label}: ${Math.round(v)}/${max}</em></div>`;
 
 function header() {
-  const c = data.state.character, cl = CLASSES[data.settings.classId];
-  return `<header class="card hero"><div class="avatar" aria-hidden="true">${cl.name[0]}</div><div><h1>${esc(data.settings.name)}</h1><p>${cl.name} · Nivel ${c.level} · ${c.gold} oro${c.barrier ? ` · barrera ${c.barrier}` : ""}</p></div></header>
-  ${bar(c.hp, c.maxHp, "hp", "Salud")}${bar(c.xp, xpForNext(c.level), "xp", "XP")}${bar(c.resource, CONFIG.resource.max, "res", cl.resource)}
-  ${c.exhausted ? `<div class="card note">Tu personaje está agotado. No pierdes nada. <button data-act="rest">Descanso virtual</button></div>` : ""}`;
+  const c = data.state.character; const cl = CLASSES[c.classId];
+  return `<header class='card hero'><div class='avatar' aria-hidden='true'>${cl.name[0]}</div><div><h1>${esc(data.settings.name)}</h1><p>${cl.name} · Nivel ${c.level} · ${c.gold} oro${c.barrier ? ` · barrera ${c.barrier}` : ''}</p></div></header>${bar(c.hp, c.maxHp, 'hp', 'Salud')}${bar(c.xp, xpForNext(c.level), 'xp', 'XP')}${bar(c.resource, CONFIG.resource.max, 'res', cl.resource)}${c.exhausted ? `<div class='card note'>Tu personaje está agotado. No pierdes nada. <button data-act='rest'>Descanso virtual</button></div>` : ''}`;
 }
 
-function activityCard(a: Activity) {
+function effectsHtml() {
+  const ef = data.state.effects;
+  if (!ef.length) return `<p class='hint'>Sin habilidades preparadas.</p>`;
+  return `<ul class='log'>${ef.map(e => `<li>${esc(EFFECT_DEFS[e.id].label)} · cargas: ${e.charges} · ${e.scope === 'enemy' ? 'ligada al enemigo' : 'personal'}</li>`).join('')}</ul>`;
+}
+
+function card(a: Activity) {
   const key = keyFor(data, a.id); const p = data.progress[key] ?? 0; const done = p >= a.target;
-  const due = a.due ? ` · vence ${a.due}${a.due < today(data) && !done ? " (vencida)" : ""}` : "";
-  const btn = a.target > 1 ? `<button data-act="add" data-id="${a.id}" ${done ? "disabled" : ""} aria-label="Sumar uno a ${esc(a.name)}">+1</button>` : `<button class="check" data-act="add" data-id="${a.id}" ${done ? "disabled" : ""} aria-label="Completar ${esc(a.name)}">${done ? "✓" : "○"}</button>`;
-  return `<li class="card act ${done ? "done" : ""}"><div><strong>${esc(a.name)}</strong><small>${a.type === "habit" ? "Hábito" : "Tarea"} · ${DIFF[a.difficulty]} · ${esc(a.category)}${due}${a.target > 1 ? ` · ${p}/${a.target}` : ""}</small></div>${btn}<button class="ghost" data-act="arch" data-id="${a.id}" aria-label="Archivar ${esc(a.name)}">⋯</button></li>`;
+  const due = a.due ? ` · vence ${a.due}${a.due < today(data) && !done ? ' (vencida)' : ''}` : '';
+  const dis = done || a.paused ? 'disabled' : '';
+  const btn = a.target > 1 ? `<button data-act='add' data-id='${a.id}' ${dis} aria-label='Sumar uno a ${esc(a.name)}'>+1</button>` : `<button class='check' data-act='add' data-id='${a.id}' ${dis} aria-label='Completar ${esc(a.name)}'>${done ? '✓' : '○'}</button>`;
+  const menu = menuId === a.id ? `<div class='row'>${a.type !== 'task' ? `<button class='ghost' data-act='pause' data-id='${a.id}'>${a.paused ? 'Reanudar' : 'Pausar'}</button>` : ''}<button class='ghost' data-act='arch' data-id='${a.id}'>Archivar</button></div>` : '';
+  return `<li class='card'><div class='act ${done ? 'done' : ''}'><div><strong>${esc(a.name)}</strong><small>${TYPES[a.type]} · ${DIFF[a.difficulty]} · ${esc(a.category)}${due}${a.target > 1 ? ` · ${p}/${a.target}` : ''}${a.paused ? ' · en pausa' : ''}</small></div>${btn}<button class='ghost' data-act='menu' data-id='${a.id}' aria-label='Opciones de ${esc(a.name)}'>⋯</button></div>${menu}</li>`;
 }
 
 function viewHoy() {
-  const list = data.activities.filter(a => !a.archived);
-  return `${header()}<h2>Mi día</h2><ul class="list">${list.map(activityCard).join("") || `<li class="card">Aún no tienes actividades. Añade una en la pestaña +.</li>`}</ul>
-  <p class="hint">Recurso de hoy: ${data.state.character.resourceToday.toFixed(1)}/${CONFIG.resource.dailyCap}. Cada actividad da su recompensa una sola vez.</p>
-  <button class="ghost" data-act="undo">Deshacer última acción</button>`;
+  const day = today(data); const all = data.activities.filter(a => !a.archived);
+  const now = all.filter(a => isScheduled(a, day) && !a.paused); const other = all.filter(a => !now.includes(a));
+  return `${header()}<h2>Mi día</h2><button data-tab='add'>＋ Añadir actividad</button><ul class='list'>${now.map(card).join('') || `<li class='card'>No tienes actividades para hoy.</li>`}</ul>${other.length ? `<h3>Otros días o en pausa</h3><ul class='list'>${other.map(card).join('')}</ul>` : ''}<h3>Habilidades preparadas</h3>${effectsHtml()}<p class='hint'>Recurso de hoy: ${data.state.character.resourceToday.toFixed(1)}/${CONFIG.resource.dailyCap}.</p><button class='ghost' data-act='undo'>Deshacer última acción</button>`;
 }
 
 function viewAdd() {
-  return `<h2>Nueva actividad</h2><form id="addf" class="card form">
-  <label>Nombre<input name="name" required maxlength="60"></label>
-  <label>Tipo<select name="type"><option value="habit">Hábito (se repite cada día)</option><option value="task">Tarea puntual</option></select></label>
-  <label>Dificultad<select name="difficulty">${Object.entries(DIFF).map(([k, v]) => `<option value="${k}" ${k === "media" ? "selected" : ""}>${v}</option>`).join("")}</select></label>
-  <label>Categoría<select name="category">${CATEGORIES.map(c => `<option>${c}</option>`).join("")}</select></label>
-  <label>Pasos o veces (1 = completar de una vez)<input name="target" type="number" min="1" max="100" value="1"></label>
-  <label>Fecha límite (solo tareas, opcional)<input name="due" type="date"></label>
-  <button type="submit">Añadir</button></form>`;
+  return `<h2>Nueva actividad</h2><form id='addf' class='card form'><label>Nombre<input name='name' required maxlength='60'></label><label>Tipo<select name='type'><option value='habit'>Hábito (sin penalización)</option><option value='routine'>Rutina (penaliza si vence, salvo modo Relajado)</option><option value='task'>Tarea puntual</option></select></label><label>Dificultad<select name='difficulty'>${Object.entries(DIFF).map(([k, v]) => `<option value='${k}' ${k === 'media' ? 'selected' : ''}>${v}</option>`).join('')}</select></label><label>Categoría<select name='category'>${CATEGORIES.map(c => `<option>${c}</option>`).join('')}</select></label><label>Pasos o veces (1 = completar de una vez)<input name='target' type='number' min='1' max='100' value='1'></label><fieldset><legend>Días (hábito o rutina; vacío = todos)</legend><div class='row'>${DAYS.map(([l, n]) => `<label class='chk'><input type='checkbox' name='d${n}'> ${l}</label>`).join('')}</div></fieldset><label>Fecha límite (solo tareas, opcional)<input name='due' type='date'></label><button type='submit'>Añadir</button></form>`;
 }
 
 function viewAventura() {
-  const e = data.state.enemy;
-  const cur = e ? `<div class="card"><h3>${esc(ENEMIES.find(x => x.id === e.id)?.name ?? "Enemigo")}</h3>${bar(e.hp, e.maxHp, "hp", "Salud del enemigo")}<p>Defensa ${e.defense}${e.defeated ? " · Derrotado" : ""}</p></div>` : `<p class="card">No hay enemigo activo. Tus actividades se registran igualmente.</p>`;
-  const log = [...data.state.ledger].reverse().filter(x => x.kind === "log").slice(0, 8).map(x => `<li>${esc(x.summary)}${x.revertedBy ? " (deshecho)" : ""}</li>`).join("");
-  return `<h2>Aventura</h2>${cur}<h3>Elegir encuentro</h3><div class="row">${ENEMIES.map(x => `<button data-act="enc" data-id="${x.id}">${esc(x.name)}</button>`).join("")}</div>
-  <p class="hint">Cada actividad real ataca automáticamente. No hay botones de ataque.</p><h3>Registro de combate</h3><ul class="log">${log || "<li>Sin registros</li>"}</ul>`;
+  const e = data.state.enemy; const def = e ? ENEMIES.find(x => x.id === e.id) : undefined;
+  const cur = e ? `<div class='card'><h3>${esc(def?.name ?? 'Enemigo')}${e.boss ? ' (jefe)' : ''}</h3>${bar(e.hp, e.maxHp, 'hp', 'Salud del enemigo')}<p>Defensa ${e.defense}${e.defeated ? ' · Derrotado' : ''}</p>${e.shieldAt !== undefined && !e.defeated ? `<p>Escudo: ${e.categoriesSeen.length >= (e.categoriesNeeded ?? 0) ? 'roto' : `${e.categoriesSeen.length}/${e.categoriesNeeded} categorías distintas`}</p>` : ''}</div>` : `<p class='card'>No hay enemigo activo. Tus actividades se registran igualmente.</p>`;
+  const log = [...data.state.ledger].reverse().slice(0, 8).map(x => `<li>${esc(x.summary)}${x.revertedBy ? ' (deshecho)' : ''}</li>`).join('');
+  return `<h2>Aventura</h2>${cur}<h3>Elegir encuentro</h3><div class='list'>${ENEMIES.map(x => `<div class='card'><strong>${esc(x.name)}${x.boss ? ' · Jefe' : ''}</strong><p class='hint'>${esc(x.desc)} Salud ${x.hp}, defensa ${x.defense}.</p><button data-act='enc' data-id='${x.id}'>Combatir</button></div>`).join('')}</div><p class='hint'>Cada actividad real ataca automáticamente. No hay botones de ataque.</p><h3>Registro</h3><ul class='log'>${log || '<li>Sin registros</li>'}</ul>`;
 }
 
-function viewPersonaje() {
-  const c = data.state.character, cl = CLASSES[data.settings.classId];
-  return `<h2>Personaje</h2>${header()}<div class="card"><h3>Combate</h3><p>Ataque: ${attackStat(c.level)} (base ${CONFIG.attackFormula.base} + nivel × ${CONFIG.attackFormula.perLevel})</p><p>Defensa: ${defenseStat(c.level)} (nivel × ${CONFIG.attackFormula.defensePerLevel}, redondeado hacia abajo)</p><p>Puntos de habilidad: ${c.skillPoints}</p></div>
-  <div class="card"><h3>${cl.name}</h3><p>${cl.style}. Recurso: ${cl.resource}.</p><p class="hint">Habilidades, talentos, tienda y equipo: pendientes (aún no implementados).</p></div>`;
+function viewHeroe() {
+  const c = data.state.character; const cl = CLASSES[c.classId]; const g = gearStats(data.state.equipment); const p = passives(c.classId, c.familiar, data.settings.mode);
+  const en = data.state.enemy;
+  const skills = SKILLS.filter(s => s.classId === c.classId).map(s => {
+    const ready = data.state.effects.some(e => e.id === s.effect) ; const can = c.resource >= s.cost && !ready;
+    const est = s.effect === 'furtive' ? (en && !en.defeated ? ` Bonificación ahora: +${en.hp > en.maxHp / 2 ? 50 : 25}%.` : ' Sin enemigo activo: no se consumirá.') : '';
+    return `<div class='card'><strong>${esc(s.name)}</strong> · coste ${s.cost} ${cl.resource}<p class='hint'>${esc(s.desc)}${est}</p><button data-act='cast' data-id='${s.id}' ${can ? '' : 'disabled'}>${ready ? 'Preparada' : 'Preparar'}</button></div>`;
+  }).join('');
+  const eq = Object.entries(data.state.equipment).map(([slot, id]) => `<li>${esc(slot)}: ${esc(ITEMS.find(i => i.id === id)?.name ?? id)} <button class='ghost' data-act='unequip' data-id='${slot}'>Quitar</button></li>`).join('');
+  return `<h2>Héroe</h2>${header()}<div class='card'><h3>Combate</h3><p>Ataque: ${attackStat(c.level, g.attack)} (base ${CONFIG.attackFormula.base} + nivel × ${CONFIG.attackFormula.perLevel} + equipo ${g.attack})</p><p>Defensa: ${defenseStat(c.level, g.defense)} (nivel × ${CONFIG.attackFormula.defensePerLevel} redondeado abajo + equipo ${g.defense})</p><p>Reducción de daño total: ${reduction(data)}% (máximo ${CONFIG.health.maxReductionPct}%)</p><p>Puntos de habilidad: ${c.skillPoints} (el árbol de talentos llega en la fase 2)</p></div><div class='card'><h3>Pasiva: ${esc(p.name)}</h3><p>${esc(p.desc)}</p></div><h3>Habilidad activa</h3>${skills}<h3>Preparadas</h3>${effectsHtml()}<div class='card'><h3>Equipo</h3><ul class='log'>${eq || '<li>Nada equipado</li>'}</ul></div><p class='hint'>Segunda activa, definitiva, especializaciones y talentos: pendientes (fase 2).</p>`;
+}
+
+function viewTienda() {
+  const c = data.state.character;
+  const shop = ITEMS.map(i => `<li class='card'><strong>${esc(i.name)}</strong> · ${esc(i.rarity)} · ${i.price} oro<p class='hint'>${esc(i.desc)}</p><button data-act='buy' data-id='${i.id}' ${c.gold < i.price ? 'disabled' : ''}>Comprar</button></li>`).join('');
+  const bag = Object.entries(data.state.inventory).map(([id, n]) => { const i = ITEMS.find(x => x.id === id); if (!i) return ''; const equipped = data.state.equipment[i.slot] === id; return `<li class='card'><strong>${esc(i.name)}</strong> ×${n}${equipped ? ' (equipado)' : ''}<div class='row'>${i.slot === 'consumible' ? `<button data-act='use' data-id='${id}'>Usar</button>` : equipped ? '' : `<button data-act='equip' data-id='${id}'>Equipar</button>`}${equipped ? '' : `<button class='ghost' data-act='sell' data-id='${id}'>Vender (${Math.floor(i.price * CONFIG.shop.sellRatioPct / 100)})</button>`}</div></li>`; }).join('');
+  return `<h2>Tienda</h2><p>Oro: ${c.gold}</p><h3>Mochila</h3><ul class='list'>${bag || '<li class="card">Vacía</li>'}</ul><h3>Objetos a la venta</h3><p class='hint'>Vender devuelve el ${CONFIG.shop.sellRatioPct}% del precio, así que comprar y vender no da beneficios.</p><ul class='list'>${shop}</ul>`;
 }
 
 function viewAjustes() {
-  const s = data.settings;
-  return `<h2>Ajustes</h2><form id="setf" class="card form">
-  <label>Nombre<input name="name" value="${esc(s.name)}" maxlength="30"></label>
-  <label>Clase<select name="classId">${Object.entries(CLASSES).map(([k, v]) => `<option value="${k}" ${k === s.classId ? "selected" : ""}>${v.name}</option>`).join("")}</select></label>
-  <label>Modo<select name="mode">${Object.entries(MODES).map(([k, v]) => `<option value="${k}" ${k === s.mode ? "selected" : ""}>${v}</option>`).join("")}</select></label>
-  <p class="hint">Solo se penalizan tareas con fecha límite ya vencida, como máximo el 20% de la salud máxima por día. No se pierden niveles ni objetos. Relajado no causa daño.</p>
-  <label>Hora de reinicio diario<input name="resetHour" type="number" min="0" max="23" value="${s.resetHour}"></label>
-  <label class="chk"><input name="paused" type="checkbox" ${s.paused ? "checked" : ""}> Pausa general (sin consecuencias)</label>
-  <label class="chk"><input name="reducedMotion" type="checkbox" ${s.reducedMotion ? "checked" : ""}> Reducir movimiento</label>
-  <button type="submit">Guardar</button></form>
-  <div class="card"><h3>Datos</h3><p class="hint">Se guardan solo en este dispositivo (almacenamiento del navegador). No es una copia de seguridad: Safari puede borrarlos. Exporta de vez en cuando.</p>
-  <div class="row"><button data-act="export">Exportar JSON</button><button data-act="import">Importar JSON</button><button class="danger" data-act="reset">Borrar todo</button></div>
-  <input id="file" type="file" accept="application/json" hidden></div>
-  <p class="hint">Recordatorios: no implementados en esta versión. Los avisos fiables en iPhone requieren una app nativa o un servidor de notificaciones.</p>`;
+  const s = data.settings; const demo = activeProfile() === 'demo';
+  return `<h2>Ajustes</h2><form id='setf' class='card form'><label>Nombre<input name='name' value='${esc(s.name)}' maxlength='30'></label><label>Clase<select name='classId'>${Object.entries(CLASSES).map(([k, v]) => `<option value='${k}' ${k === s.classId ? 'selected' : ''}>${v.name}</option>`).join('')}</select></label><label>Familiar (solo Invocador)<select name='familiar'>${(['lobo', 'golem', 'luciernaga'] as Familiar[]).map(f => `<option value='${f}' ${f === data.state.character.familiar ? 'selected' : ''}>${f}</option>`).join('')}</select></label><label>Modo<select name='mode'>${Object.entries(MODES).map(([k, v]) => `<option value='${k}' ${k === s.mode ? 'selected' : ''}>${v}</option>`).join('')}</select></label><p class='hint'>Solo se penalizan tareas con fecha vencida y rutinas no cumplidas, como máximo el 20% de la salud máxima por día y sin ataques retroactivos. No se pierden niveles ni objetos. Relajado no causa daño.</p><label>Hora de reinicio diario<input name='resetHour' type='number' min='0' max='23' value='${s.resetHour}'></label><label>Modo vacaciones hasta (sin consecuencias)<input name='vacationUntil' type='date' value='${esc(s.vacationUntil)}'></label><label class='chk'><input name='paused' type='checkbox' ${s.paused ? 'checked' : ''}> Pausa general (sin consecuencias)</label><label class='chk'><input name='reducedMotion' type='checkbox' ${s.reducedMotion ? 'checked' : ''}> Reducir movimiento</label><button type='submit'>Guardar</button></form><div class='card'><h3>Datos</h3><p class='hint'>Se guardan solo en este dispositivo. No es una copia de seguridad: Safari puede borrarlos. Exporta de vez en cuando.</p><div class='row'><button data-act='export'>Exportar JSON</button><button data-act='import'>Importar JSON</button><button class='danger' data-act='reset'>Borrar este perfil</button></div><input id='file' type='file' accept='application/json' hidden></div><div class='card'><h3>Perfil de demostración</h3><p class='hint'>${demo ? 'Estás en el perfil demo. Tu perfil real no se toca.' : 'El demo es un perfil aparte; no se mezcla con el tuyo.'}</p><button data-act='profile'>${demo ? 'Volver a mi perfil real' : 'Abrir perfil demo'}</button></div><p class='hint'>Recordatorios: no implementados. Los avisos fiables en iPhone requieren una app nativa o un servidor de notificaciones.</p>`;
 }
 
 function viewOnboarding() {
-  return `<h1>HabitQuest</h1><p>Convierte tu día real en una aventura. Configuración rápida:</p><form id="onf" class="card form">
-  <label>Nombre del personaje<input name="name" required maxlength="30" value="Aventurero"></label>
-  <label>Clase<select name="classId">${Object.entries(CLASSES).map(([k, v]) => `<option value="${k}">${v.name} — ${v.style}</option>`).join("")}</select></label>
-  <label>Modo<select name="mode">${Object.entries(MODES).map(([k, v]) => `<option value="${k}" ${k === "aventura" ? "selected" : ""}>${v}</option>`).join("")}</select></label>
-  <p class="hint">Zona horaria detectada: ${esc(data.settings.tz)}. Puedes cambiar todo después.</p>
-  <button type="submit">Empezar</button></form>`;
+  return `<h1>HabitQuest</h1><p>Convierte tu día real en una aventura. Configuración rápida:</p><form id='onf' class='card form'><label>Nombre del personaje<input name='name' required maxlength='30' value='Aventurero'></label><label>Clase<select name='classId'>${Object.entries(CLASSES).map(([k, v]) => `<option value='${k}'>${v.name} — ${v.style}</option>`).join('')}</select></label><label>Modo<select name='mode'>${Object.entries(MODES).map(([k, v]) => `<option value='${k}' ${k === 'aventura' ? 'selected' : ''}>${v}</option>`).join('')}</select></label><p class='hint'>Zona horaria detectada: ${esc(data.settings.tz)}. Puedes cambiar todo después.</p><button type='submit'>Empezar</button></form>`;
 }
 
-const TABS: [string, string][] = [["hoy", "Hoy"], ["add", "+"], ["aventura", "Aventura"], ["personaje", "Héroe"], ["ajustes", "Ajustes"]];
+const TABS: [string, string][] = [['hoy', 'Hoy'], ['aventura', 'Aventura'], ['heroe', 'Héroe'], ['tienda', 'Tienda'], ['ajustes', 'Ajustes']];
 function render() {
-  document.body.classList.toggle("reduced", data.settings.reducedMotion);
+  document.body.classList.toggle('reduced', data.settings.reducedMotion);
   if (!data.settings.onboarded) { app.innerHTML = `<main>${viewOnboarding()}</main>`; bindForms(); return; }
-  const v = ({ hoy: viewHoy, add: viewAdd, aventura: viewAventura, personaje: viewPersonaje, ajustes: viewAjustes } as Record<string, () => string>)[tab]();
-  app.innerHTML = `<main>${msg ? `<div class="toast" role="status">${esc(msg)}</div>` : ""}${v}</main><nav aria-label="Principal">${TABS.map(([k, l]) => `<button data-tab="${k}" ${tab === k ? 'aria-current="page"' : ""}>${l}</button>`).join("")}</nav>`;
+  const views: Record<string, () => string> = { hoy: viewHoy, add: viewAdd, aventura: viewAventura, heroe: viewHeroe, tienda: viewTienda, ajustes: viewAjustes };
+  const demo = activeProfile() === 'demo' ? `<div class='toast'>PERFIL DEMO: los cambios no afectan a tu perfil real.</div>` : '';
+  app.innerHTML = `<main>${demo}${msg ? `<div class='toast' role='status'>${esc(msg)}</div>` : ''}${views[tab]()}</main><nav aria-label='Principal'>${TABS.map(([k, l]) => `<button data-tab='${k}' ${tab === k ? "aria-current='page'" : ''}>${l}</button>`).join('')}</nav>`;
   bindForms();
 }
 
 function bindForms() {
   const f = (id: string) => document.getElementById(id) as HTMLFormElement | null;
-  f("onf")?.addEventListener("submit", e => { e.preventDefault(); const fd = new FormData(f("onf")!); commit({ ...data, settings: { ...data.settings, name: String(fd.get("name")), classId: fd.get("classId") as ClassId, mode: fd.get("mode") as Mode, onboarded: true } }); });
-  f("addf")?.addEventListener("submit", e => { e.preventDefault(); const fd = new FormData(f("addf")!); const type = fd.get("type") as "habit" | "task";
-    const a: Activity = { id: crypto.randomUUID(), name: String(fd.get("name")).trim(), type, difficulty: fd.get("difficulty") as Difficulty, category: String(fd.get("category")), target: Math.max(1, Math.floor(Number(fd.get("target")) || 1)), due: type === "task" && fd.get("due") ? String(fd.get("due")) : undefined, archived: false, done: false, notes: "" };
-    if (!a.name) return; tab = "hoy"; commit({ ...data, activities: [...data.activities, a] }, "Actividad añadida"); });
-  f("setf")?.addEventListener("submit", e => { e.preventDefault(); const fd = new FormData(f("setf")!); commit({ ...data, settings: { ...data.settings, name: String(fd.get("name")), classId: fd.get("classId") as ClassId, mode: fd.get("mode") as Mode, resetHour: Math.min(23, Math.max(0, Number(fd.get("resetHour")) || 0)), paused: fd.get("paused") === "on", reducedMotion: fd.get("reducedMotion") === "on" } }, "Ajustes guardados"); });
+  f('onf')?.addEventListener('submit', e => {
+    e.preventDefault(); const fd = new FormData(f('onf')!);
+    let nd: AppData = { ...data, settings: { ...data.settings, name: String(fd.get('name')), mode: fd.get('mode') as Mode, onboarded: true } };
+    nd = changeClassData(nd, fd.get('classId') as ClassId, false); commit(nd);
+  });
+  f('addf')?.addEventListener('submit', e => {
+    e.preventDefault(); const fd = new FormData(f('addf')!); const type = fd.get('type') as ActType;
+    const days = DAYS.filter(([, n]) => fd.get('d' + n) === 'on').map(([, n]) => n);
+    const a: Activity = { id: crypto.randomUUID(), name: String(fd.get('name')).trim(), type, difficulty: fd.get('difficulty') as Difficulty, category: String(fd.get('category')), target: Math.max(1, Math.floor(Number(fd.get('target')) || 1)), due: type === 'task' && fd.get('due') ? String(fd.get('due')) : undefined, archived: false, done: false, notes: '', days: type === 'task' ? [] : days, paused: false, start: today(data) };
+    if (!a.name) return; tab = 'hoy'; commit({ ...data, activities: [...data.activities, a] }, 'Actividad añadida');
+  });
+  f('setf')?.addEventListener('submit', e => {
+    e.preventDefault(); const fd = new FormData(f('setf')!);
+    const newClass = fd.get('classId') as ClassId;
+    if (newClass !== data.state.character.classId && data.state.effects.length && !confirm('Tienes habilidades preparadas: se descartarán al cambiar de clase. ¿Continuar?')) return;
+    let nd: AppData = { ...data, settings: { ...data.settings, name: String(fd.get('name')), mode: fd.get('mode') as Mode, resetHour: Math.min(23, Math.max(0, Number(fd.get('resetHour')) || 0)), vacationUntil: String(fd.get('vacationUntil') || ''), paused: fd.get('paused') === 'on', reducedMotion: fd.get('reducedMotion') === 'on' } };
+    nd = { ...nd, state: setFamiliar(nd.state, fd.get('familiar') as Familiar) };
+    if (newClass !== data.state.character.classId) nd = changeClassData(nd, newClass, true);
+    commit(nd, 'Ajustes guardados');
+  });
 }
 
 let busy = false;
-app.addEventListener("click", ev => {
-  const t = (ev.target as HTMLElement).closest("button") as HTMLButtonElement | null; if (!t) return;
-  if (t.dataset.tab) { tab = t.dataset.tab; msg = ""; render(); return; }
-  const act = t.dataset.act, id = t.dataset.id!;
-  if (!act || t.type === "submit") return;
-  if (busy) return; busy = true; setTimeout(() => (busy = false), 250);
-  if (act === "add") { const r = addProgress(data, id); commit(r.data, r.message); }
-  else if (act === "undo") { const r = undoLast(data); commit(r.data, r.message); }
-  else if (act === "arch") { if (confirm("¿Archivar esta actividad?")) commit({ ...data, activities: data.activities.map(a => a.id === id ? { ...a, archived: true } : a) }); }
-  else if (act === "rest") commit(doRest(data), "Has recuperado fuerzas.");
-  else if (act === "enc") commit(startEncounter(data, id), "Encuentro iniciado");
-  else if (act === "export") { const b = new Blob([exportJson(data)], { type: "application/json" }); const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = `habitquest-${today(data)}.json`; a.click(); }
-  else if (act === "import") (document.getElementById("file") as HTMLInputElement).click();
-  else if (act === "reset") { if (confirm("Se borrarán todos tus datos de este dispositivo. ¿Continuar?")) commit(defaults()); }
+app.addEventListener('click', ev => {
+  const t = (ev.target as HTMLElement).closest('button') as HTMLButtonElement | null; if (!t) return;
+  if (t.dataset.tab) { tab = t.dataset.tab; msg = ''; menuId = ''; render(); return; }
+  const act = t.dataset.act; const id = t.dataset.id ?? ''; if (!act) return;
+  if (busy) return; busy = true; setTimeout(() => { busy = false; }, 250);
+  const op = (fn: Parameters<typeof applyOp>[1]) => { const r = applyOp(data, fn); commit(r.data, r.message); };
+  if (act === 'add') { const r = addProgress(data, id); commit(r.data, r.message); }
+  else if (act === 'undo') { const r = undoLast(data); commit(r.data, r.message); }
+  else if (act === 'menu') { menuId = menuId === id ? '' : id; render(); }
+  else if (act === 'arch') { if (confirm('¿Archivar esta actividad?')) { menuId = ''; commit({ ...data, activities: data.activities.map(a => (a.id === id ? { ...a, archived: true } : a)) }, 'Actividad archivada'); } }
+  else if (act === 'pause') { menuId = ''; commit({ ...data, activities: data.activities.map(a => (a.id === id ? { ...a, paused: !a.paused } : a)) }, 'Pausa actualizada: sin consecuencias mientras esté en pausa'); }
+  else if (act === 'rest') commit(doRest(data), 'Has recuperado fuerzas.');
+  else if (act === 'enc') { const e = data.state.enemy; if (e && !e.defeated && !confirm('Ya tienes un enemigo activo. ¿Cambiar de encuentro? Se pierde el progreso de ese enemigo.')) return; commit(startEncounter(data, id), 'Encuentro iniciado'); }
+  else if (act === 'cast') op((s, o, m, at) => castSkill(s, o, id, m, at));
+  else if (act === 'buy') op((s, o, _m, at) => buyItem(s, o, id, at));
+  else if (act === 'sell') op((s, o, _m, at) => sellItem(s, o, id, at));
+  else if (act === 'equip') op((s, o, _m, at) => equipItem(s, o, id, at));
+  else if (act === 'unequip') op((s, o, _m, at) => unequipItem(s, o, id, at));
+  else if (act === 'use') op((s, o, _m, at) => usePotion(s, o, id, at));
+  else if (act === 'export') { const b = new Blob([exportJson(data)], { type: 'application/json' }); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `habitquest-${today(data)}.json`; a.click(); }
+  else if (act === 'import') (document.getElementById('file') as HTMLInputElement).click();
+  else if (act === 'reset') { if (confirm('Se borrarán los datos de este perfil en este dispositivo. ¿Continuar?')) commit(activeProfile() === 'demo' ? demoData() : defaults()); }
+  else if (act === 'profile') { const to = activeProfile() === 'demo' ? 'real' : 'demo'; switchProfile(to); data = load(); tab = 'hoy'; msg = to === 'demo' ? 'Perfil demo abierto' : 'Has vuelto a tu perfil'; save(data); render(); }
 });
-app.addEventListener("change", async ev => {
-  const i = ev.target as HTMLInputElement; if (i.id !== "file" || !i.files?.[0]) return;
-  try { const nd = importJson(await i.files[0].text()); if (confirm("Esto reemplazará tus datos actuales. ¿Continuar?")) commit(nd, "Datos importados"); }
-  catch (e) { msg = "Importación rechazada: " + (e as Error).message; render(); }
+app.addEventListener('change', async ev => {
+  const i = ev.target as HTMLInputElement; if (i.id !== 'file' || !i.files?.[0]) return;
+  try { const nd = importJson(await i.files[0].text()); if (confirm('Esto reemplazará los datos de este perfil. ¿Continuar?')) commit(nd, 'Datos importados'); }
+  catch (e) { msg = 'Importación rechazada: ' + (e as Error).message; render(); }
 });
 
 const p = processPending(data); data = p.data; msg = p.message; save(data); render();
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(() => {});
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
