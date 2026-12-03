@@ -22,7 +22,7 @@ export function addProgress(d: AppData, id: string, amount = 1): { data: AppData
   if (prev >= a.target) return { data: d, message: 'Ya está completada' };
   const next = Math.min(a.target, prev + amount);
   const opId = crypto.randomUUID();
-  const r = logActivity(d.state, { opId, activityId: key, difficulty: a.difficulty, fraction: next / a.target, at: new Date().toISOString(), day: today(d), category: a.category, mode: d.settings.mode });
+  const r = logActivity(d.state, { opId, activityId: key, difficulty: a.difficulty, fraction: next / a.target, at: new Date().toISOString(), day: today(d), category: a.category, mode: d.settings.mode, auto: d.settings.auto });
   if (r.duplicate) return { data: d, message: '' };
   const nd: AppData = { ...d, state: r.state, progress: { ...d.progress, [key]: next }, opMeta: { ...d.opMeta, [opId]: { key, prev } } };
   if (a.type === 'task' && next >= a.target) nd.activities = d.activities.map(x => (x.id === id ? { ...x, done: true } : x));

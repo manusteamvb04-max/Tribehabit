@@ -9,6 +9,7 @@ import { SKILLS, EFFECT_DEFS, passives } from './rules/skills.ts';
 import { ITEMS, gearStats } from './rules/items.ts';
 import { computeMods } from './rules/talents.ts';
 import { viewTalentos } from './talentsView.ts';
+import { viewAuto } from './autoView.ts';
 
 let data: AppData = load();
 let tab = 'hoy'; let msg = ''; let menuId = '';
@@ -44,7 +45,7 @@ function card(a: Activity) {
 function viewHoy() {
   const day = today(data); const all = data.activities.filter(a => !a.archived);
   const now = all.filter(a => isScheduled(a, day) && !a.paused); const other = all.filter(a => !now.includes(a));
-  return `${header()}<h2>Mi día</h2><button data-tab='add'>＋ Añadir actividad</button><ul class='list'>${now.map(card).join('') || `<li class='card'>No tienes actividades para hoy.</li>`}</ul>${other.length ? `<h3>Otros días o en pausa</h3><ul class='list'>${other.map(card).join('')}</ul>` : ''}<h3>Habilidades preparadas</h3>${effectsHtml()}<p class='hint'>Recurso de hoy: ${data.state.character.resourceToday.toFixed(1)}/${CONFIG.resource.dailyCap}.</p><button class='ghost' data-act='undo'>Deshacer última acción</button>`;
+  return `${header()}<h2>Mi día</h2><button data-tab='add'>＋ Añadir actividad</button><ul class='list'>${now.map(card).join('') || `<li class='card'>No tienes actividades para hoy.</li>`}</ul>${other.length ? `<h3>Otros días o en pausa</h3><ul class='list'>${other.map(card).join('')}</ul>` : ''}<h3>Habilidades preparadas</h3>${effectsHtml()}<p class='hint'>Recurso de hoy: ${data.state.character.resourceToday.toFixed(1)}/${CONFIG.resource.dailyCap}. Modo de habilidades: ${data.settings.auto.enabled ? 'automático' : 'manual'}.</p><button class='ghost' data-act='undo'>Deshacer última acción</button>`;
 }
 
 function viewAdd() {
@@ -71,7 +72,7 @@ function viewHeroe() {
     return `<div class='card' ${locked ? "style='opacity:.65'" : ''}><strong>${esc(s.name)}</strong> · coste ${cost} ${cl.resource}${locked ? ` · se desbloquea en el nivel ${s.unlock}` : ''}<p class='hint'>${esc(s.desc)}${est}${alt}</p><div class='row'><button data-act='cast' data-id='${s.id}' ${can ? '' : 'disabled'}>${ready ? 'Preparada' : 'Preparar'}</button><button class='ghost' data-act='sim' data-id='${s.id}'>Probar en entrenamiento</button></div></div>`;
   }).join('');
   const eq = Object.entries(data.state.equipment).map(([slot, id]) => `<li>${esc(slot)}: ${esc(ITEMS.find(i => i.id === id)?.name ?? id)} <button class='ghost' data-act='unequip' data-id='${slot}'>Quitar</button></li>`).join('');
-  return `<h2>Héroe</h2>${header()}<div class='card'><h3>Combate</h3><p>Ataque: ${attackStat(c.level, g.attack)} (base ${CONFIG.attackFormula.base} + nivel × ${CONFIG.attackFormula.perLevel} + equipo ${g.attack})</p><p>Defensa: ${defenseStat(c.level, g.defense)} (nivel × ${CONFIG.attackFormula.defensePerLevel} redondeado abajo + equipo ${g.defense})</p><p>Reducción de daño total: ${Math.min(CONFIG.health.maxReductionPct, reduction(data) + tm.red)}% (máximo ${CONFIG.health.maxReductionPct}%)</p><p>Puntos de habilidad: ${c.skillPoints}</p><button data-tab='talentos'>Talentos y especialización</button></div><div class='card'><h3>Pasiva: ${esc(p.name)}</h3><p>${esc(p.desc)}</p></div><h3>Habilidades</h3><p class='hint'>Activas en los niveles 1 y 3; definitiva en el nivel 15. Las bonificaciones de daño se suman y el total adicional tiene un tope del 100%. Puedes probar cualquiera en el entrenamiento sin cambiar tus datos.</p>${skills}<h3>Preparadas</h3>${effectsHtml()}<div class='card'><h3>Equipo</h3><ul class='log'>${eq || '<li>Nada equipado</li>'}</ul></div><p class='hint'>Automatización de habilidades: pendiente (bloque C).</p>`;
+  return `<h2>Héroe</h2>${header()}<div class='card'><h3>Combate</h3><p>Ataque: ${attackStat(c.level, g.attack)} (base ${CONFIG.attackFormula.base} + nivel × ${CONFIG.attackFormula.perLevel} + equipo ${g.attack})</p><p>Defensa: ${defenseStat(c.level, g.defense)} (nivel × ${CONFIG.attackFormula.defensePerLevel} redondeado abajo + equipo ${g.defense})</p><p>Reducción de daño total: ${Math.min(CONFIG.health.maxReductionPct, reduction(data) + tm.red)}% (máximo ${CONFIG.health.maxReductionPct}%)</p><p>Puntos de habilidad: ${c.skillPoints}</p><button data-tab='talentos'>Talentos y especialización</button></div><div class='card'><h3>Pasiva: ${esc(p.name)}</h3><p>${esc(p.desc)}</p></div><h3>Habilidades</h3><p class='hint'>Activas en los niveles 1 y 3; definitiva en el nivel 15. Las bonificaciones de daño se suman y el total adicional tiene un tope del 100%. Puedes probar cualquiera en el entrenamiento sin cambiar tus datos.</p>${skills}${viewAuto(data)}<h3>Preparadas</h3>${effectsHtml()}<div class='card'><h3>Equipo</h3><ul class='log'>${eq || '<li>Nada equipado</li>'}</ul></div>`;
 }
 
 function viewTienda() {
@@ -121,6 +122,11 @@ function bindForms() {
     nd = { ...nd, state: setFamiliar(nd.state, fd.get('familiar') as Familiar) };
     if (newClass !== data.state.character.classId) nd = changeClassData(nd, newClass, true);
     commit(nd, 'Ajustes guardados');
+  });
+  f('autof')?.addEventListener('submit', e => {
+    e.preventDefault(); const fd = new FormData(f('autof')!);
+    const auto = { enabled: fd.get('enabled') === 'on', offensive: fd.get('offensive') === 'on', heal: fd.get('heal') === 'on', ultimateBoss: fd.get('ultimateBoss') === 'on', healBelowPct: Math.min(90, Math.max(10, Math.floor(Number(fd.get('healBelowPct'))) || 40)) };
+    commit({ ...data, settings: { ...data.settings, auto } }, auto.enabled ? 'Automatización guardada: modo automático' : 'Automatización guardada: modo manual');
   });
 }
 

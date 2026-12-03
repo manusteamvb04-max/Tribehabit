@@ -1,13 +1,13 @@
-import { newState } from './rules/engine.ts';
-import type { GameState } from './rules/engine.ts';
+import { newState, DEFAULT_AUTO } from './rules/engine.ts';
+import type { GameState, AutoConfig } from './rules/engine.ts';
 import type { Difficulty, ClassId, Mode } from './rules/config.ts';
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 const KEYS = { real: 'habitquest.profile.v1', demo: 'habitquest.demo.v1' };
 
 export type ActType = 'habit' | 'routine' | 'task';
 export interface Activity { id: string; name: string; type: ActType; difficulty: Difficulty; category: string; target: number; due?: string; archived: boolean; done: boolean; notes: string; days: number[]; paused: boolean; start: string }
-export interface Settings { name: string; classId: ClassId; mode: Mode; tz: string; resetHour: number; weekStart: 0 | 1; paused: boolean; reducedMotion: boolean; onboarded: boolean; vacationUntil: string }
+export interface Settings { name: string; classId: ClassId; mode: Mode; tz: string; resetHour: number; weekStart: 0 | 1; paused: boolean; reducedMotion: boolean; onboarded: boolean; vacationUntil: string; auto: AutoConfig }
 export interface AppData { version: number; settings: Settings; state: GameState; activities: Activity[]; progress: Record<string, number>; opMeta: Record<string, { key: string; prev: number }>; lastProcessedDay: string }
 
 export const CLASSES: Record<ClassId, { name: string; resource: string; style: string }> = {
@@ -27,7 +27,7 @@ export const ENEMIES: EnemyDef[] = [
 ];
 
 export function defaults(): AppData {
-  return { version: SCHEMA_VERSION, settings: { name: 'Aventurero', classId: 'guerrero', mode: 'aventura', tz: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Madrid', resetHour: 4, weekStart: 1, paused: false, reducedMotion: false, onboarded: false, vacationUntil: '' }, state: newState(), activities: [], progress: {}, opMeta: {}, lastProcessedDay: '' };
+  return { version: SCHEMA_VERSION, settings: { name: 'Aventurero', classId: 'guerrero', mode: 'aventura', tz: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Madrid', resetHour: 4, weekStart: 1, paused: false, reducedMotion: false, onboarded: false, vacationUntil: '', auto: { ...DEFAULT_AUTO } }, state: newState(), activities: [], progress: {}, opMeta: {}, lastProcessedDay: '' };
 }
 
 export function demoData(): AppData {
@@ -42,7 +42,7 @@ export function migrate(x: any): AppData {
   if (!x || typeof x !== 'object') throw new Error('Archivo no válido');
   if (x.version > SCHEMA_VERSION) throw new Error('Datos de una versión más reciente de la app');
   const base = defaults();
-  const d: any = { ...base, ...x, settings: { ...base.settings, ...(x.settings ?? {}) } };
+  const d: any = { ...base, ...x, settings: { ...base.settings, ...(x.settings ?? {}), auto: { ...base.settings.auto, ...(x.settings?.auto ?? {}) } } };
   const st = d.state ?? base.state; d.state = st;
   st.effects ??= []; st.attackCounter ??= 0; st.inventory ??= {}; st.equipment ??= {};
   st.talents ??= {}; st.spec ??= null;

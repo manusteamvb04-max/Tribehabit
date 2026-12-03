@@ -1,0 +1,6 @@
+import type { AppData } from './store.ts';
+
+export function viewAuto(d: AppData): string {
+  const a = d.settings.auto;
+  return `<div class='card'><h3>Automatización de habilidades</h3><p class='hint'>Manual: tú preparas cada habilidad. Automático: se evalúa solo al registrar una actividad real. No ataca por su cuenta, no funciona en segundo plano, usa únicamente el recurso que tenías antes de esa actividad y respeta las mismas reglas que el modo manual (coste, nivel, una sola copia preparada).</p><form id='autof' class='form'><label class='chk'><input type='checkbox' name='enabled' ${a.enabled ? 'checked' : ''}> Modo automático (si no, manual)</label><label class='chk'><input type='checkbox' name='offensive' ${a.offensive ? 'checked' : ''}> Preparar una habilidad ofensiva si hay recurso suficiente y un enemigo activo</label><label class='chk'><input type='checkbox' name='heal' ${a.heal ? 'checked' : ''}> Curarme o protegerme si mi salud baja del umbral (no en modo Relajado)</label><label>Umbral de salud (%)<input name='healBelowPct' type='number' min='10' max='90' value='${a.healBelowPct}'></label><label class='chk'><input type='checkbox' name='ultimateBoss' ${a.ultimateBoss ? 'checked' : ''}> Reservar la definitiva para jefes</label><button type='submit'>Guardar automatización</button></form></div>`;
+}

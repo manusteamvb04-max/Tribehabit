@@ -22,6 +22,8 @@ export interface GameState {
 export type Snapshot = Omit<GameState, 'ledger' | 'opIds'>;
 export interface LedgerEntry { opId: string; kind: string; at: string; summary: string; before: Snapshot; revertedBy?: string }
 export interface OpResult { state: GameState; error?: string; message: string }
+export interface AutoConfig { enabled: boolean; offensive: boolean; heal: boolean; ultimateBoss: boolean; healBelowPct: number }
+export const DEFAULT_AUTO: AutoConfig = { enabled: false, offensive: true, heal: true, ultimateBoss: true, healBelowPct: 40 };
 
 export const xpForNext = (level: number) => Math.round(CONFIG.xp.base * Math.pow(level, CONFIG.xp.exponent));
 export const attackStat = (level: number, gear = 0) => CONFIG.attackFormula.base + level * CONFIG.attackFormula.perLevel + gear;
@@ -84,7 +86,52 @@ function mutate(prev: GameState, opId: string, kind: string, at: string, fn: (s:
   return { state: s, message: r };
 }
 
-export interface LogInput { opId: string; activityId: string; difficulty: Difficulty; fraction: number; at: string; day: string; category: string; mode: Mode }
+function applyCast(s: GameState, skillId: string, mode: Mode): string | { error: string } {
+  const c = s.character; const def = SKILLS.find(x => x.id === skillId);
+  if (!def || def.classId !== c.classId) return { error: 'Habilidad no disponible para tu clase' };
+  if (c.level < def.unlock) return { error: `Se desbloquea en el nivel ${def.unlock}` };
+  const cost = skillCost(s, def); const tm = modsOf(s);
+  if (c.resource < cost) return { error: 'Recurso insuficiente' };
+  const alt = mode === 'relajado' && !!def.defensive;
+  if (!alt && def.kind === 'heal') {
+    if (c.hp >= c.maxHp) return { error: 'La salud ya está completa: no se consume recurso' };
+    c.hp = Math.min(c.maxHp, c.hp + Math.ceil(c.maxHp * (15 + tm.heal) / 100)); if (c.hp > 0) c.exhausted = false;
+    c.resource -= cost; return `${def.name}: salud recuperada`;
+  }
+  if (!alt && def.kind === 'barrier') {
+    if (c.barrier > 0) return { error: 'Ya tienes una barrera activa: no se acumula' };
+    c.barrier = Math.min(Math.floor(c.maxHp * CONFIG.health.maxBarrierPct / 100), Math.floor(c.maxHp * ((def.barrierPct ?? 0) + tm.barrier) / 100));
+    c.resource -= cost; return `${def.name}: barrera de ${c.barrier}`;
+  }
+  const kind: EffectKind = alt ? 'radiant' : def.effect!;
+  if (s.effects.some(ef => ef.id === kind)) return { error: 'Esa habilidad ya está preparada' };
+  const ed = EFFECT_DEFS[kind];
+  s.effects.push({ id: kind, charges: ed.charges + (ed.charges > 1 ? (tm.charge[def.id] ?? 0) : 0), scope: ed.scope });
+  c.resource -= cost; return `${def.name} preparada`;
+}
+
+function runAutomation(s: GameState, a: AutoConfig, mode: Mode): string[] {
+  const done: string[] = []; const c = s.character; const e = s.enemy;
+  const mine = SKILLS.filter(x => x.classId === c.classId && c.level >= x.unlock);
+  const tryCast = (id: string): boolean => {
+    const r = applyCast(s, id, mode);
+    if (typeof r === 'string') { done.push(SKILLS.find(x => x.id === id)!.name); return true; }
+    return false;
+  };
+  const enemyActive = !!e && !e.defeated;
+  if (a.ultimateBoss && enemyActive && e?.boss) { const u = mine.find(x => x.unlock >= 15); if (u) tryCast(u.id); }
+  if (a.heal && mode !== 'relajado' && c.maxHp > 0 && c.hp / c.maxHp < a.healBelowPct / 100) {
+    const def = mine.find(x => x.kind === 'heal') ?? mine.find(x => x.kind === 'barrier') ?? mine.find(x => x.effect === 'guard');
+    if (def) tryCast(def.id);
+  }
+  if (a.offensive && enemyActive && !s.effects.some(ef => ef.id !== 'guard')) {
+    const cand = mine.filter(x => x.unlock < 15 && !x.defensive && x.kind === 'buff').sort((x, y) => y.cost - x.cost);
+    for (const x of cand) { if (tryCast(x.id)) break; }
+  }
+  return done;
+}
+
+export interface LogInput { opId: string; activityId: string; difficulty: Difficulty; fraction: number; at: string; day: string; category: string; mode: Mode; auto?: AutoConfig }
 export interface LogResult { state: GameState; duplicate: boolean; xp: number; gold: number; damage: number; resource: number; levelsGained: number; defeated: boolean; explanation: string }
 
 export function logActivity(prev: GameState, i: LogInput): LogResult {
@@ -95,7 +142,10 @@ export function logActivity(prev: GameState, i: LogInput): LogResult {
   const delta = target - already;
   s.rewardedFraction[i.activityId] = target;
   const r = CONFIG.rewards[i.difficulty];
-  const c = s.character; const p = passives(c.classId, c.familiar, i.mode); const tm = modsOf(s);
+  const c = s.character; const p = passives(c.classId, c.familiar, i.mode);
+  let autoNotes: string[] = [];
+  if (i.auto && i.auto.enabled && delta > 0) autoNotes = runAutomation(s, i.auto, i.mode);
+  const tm = modsOf(s);
   const goldBonus = Math.min(GOLD_CAP, p.goldPct + tm.gold);
   if (c.resourceDay !== i.day) { c.resourceDay = i.day; c.resourceToday = 0; }
   const room = Math.max(0, CONFIG.resource.dailyCap - c.resourceToday);
@@ -105,6 +155,7 @@ export function logActivity(prev: GameState, i: LogInput): LogResult {
   c.gold += goldInt;
   const lv = addXp(c, xpInt);
   let damage = 0, defeated = false, text = `+${xpInt} XP, +${goldInt} oro`;
+  if (autoNotes.length) text = `Automático: ${autoNotes.join(', ')}. ` + text;
   if (s.enemy && !s.enemy.defeated && delta > 0) {
     const e = s.enemy;
     if (!e.categoriesSeen.includes(i.category)) e.categoriesSeen.push(i.category);
@@ -184,29 +235,7 @@ export function rest(prev: GameState, opId: string, at: string): GameState {
 }
 
 export function castSkill(prev: GameState, opId: string, skillId: string, mode: Mode, at: string): OpResult {
-  return mutate(prev, opId, 'skill', at, s => {
-    const c = s.character; const def = SKILLS.find(x => x.id === skillId);
-    if (!def || def.classId !== c.classId) return { error: 'Habilidad no disponible para tu clase' };
-    if (c.level < def.unlock) return { error: `Se desbloquea en el nivel ${def.unlock}` };
-    const cost = skillCost(s, def); const tm = modsOf(s);
-    if (c.resource < cost) return { error: 'Recurso insuficiente' };
-    const alt = mode === 'relajado' && !!def.defensive;
-    if (!alt && def.kind === 'heal') {
-      if (c.hp >= c.maxHp) return { error: 'La salud ya está completa: no se consume recurso' };
-      c.hp = Math.min(c.maxHp, c.hp + Math.ceil(c.maxHp * (15 + tm.heal) / 100)); if (c.hp > 0) c.exhausted = false;
-      c.resource -= cost; return `${def.name}: salud recuperada`;
-    }
-    if (!alt && def.kind === 'barrier') {
-      if (c.barrier > 0) return { error: 'Ya tienes una barrera activa: no se acumula' };
-      c.barrier = Math.min(Math.floor(c.maxHp * CONFIG.health.maxBarrierPct / 100), Math.floor(c.maxHp * ((def.barrierPct ?? 0) + tm.barrier) / 100));
-      c.resource -= cost; return `${def.name}: barrera de ${c.barrier}`;
-    }
-    const kind: EffectKind = alt ? 'radiant' : def.effect!;
-    if (s.effects.some(ef => ef.id === kind)) return { error: 'Esa habilidad ya está preparada' };
-    const ed = EFFECT_DEFS[kind];
-    s.effects.push({ id: kind, charges: ed.charges + (ed.charges > 1 ? (tm.charge[def.id] ?? 0) : 0), scope: ed.scope });
-    c.resource -= cost; return `${def.name} preparada`;
-  });
+  return mutate(prev, opId, 'skill', at, s => applyCast(s, skillId, mode));
 }
 
 export function simulateSkill(state: GameState, skillId: string, mode: Mode): string {
