@@ -6,7 +6,7 @@ export const SCHEMA_VERSION = 4;
 const KEYS = { real: 'habitquest.profile.v1', demo: 'habitquest.demo.v1' };
 
 export type ActType = 'habit' | 'routine' | 'task';
-export interface Activity { id: string; name: string; type: ActType; difficulty: Difficulty; category: string; target: number; due?: string; archived: boolean; done: boolean; notes: string; days: number[]; paused: boolean; start: string }
+export interface Activity { id: string; name: string; type: ActType; difficulty: Difficulty; category: string; target: number; due?: string; archived: boolean; done: boolean; notes: string; days: number[]; paused: boolean; start: string; weekly?: number }
 export interface Settings { name: string; classId: ClassId; mode: Mode; tz: string; resetHour: number; weekStart: 0 | 1; paused: boolean; reducedMotion: boolean; onboarded: boolean; vacationUntil: string; auto: AutoConfig }
 export interface AppData { version: number; settings: Settings; state: GameState; activities: Activity[]; progress: Record<string, number>; opMeta: Record<string, { key: string; prev: number }>; lastProcessedDay: string }
 
@@ -24,6 +24,12 @@ export interface EnemyDef { id: string; name: string; hp: number; defense: numbe
 export const ENEMIES: EnemyDef[] = [
   { id: 'sombra', name: 'Sombra de la Distracción', hp: 60, defense: 1, reward: { gold: 15, xp: 20 }, desc: 'Un enemigo sencillo para empezar.' },
   { id: 'golem', name: 'Gólem de la Procrastinación', hp: 160, defense: 3, reward: { gold: 60, xp: 80 }, boss: true, shieldAt: 0.5, categoriesNeeded: 2, desc: 'Jefe: su salud no baja del 50% hasta que completes actividades de al menos 2 categorías distintas.' },
+  { id: 'lobo_niebla', name: 'Lobo de Niebla', hp: 120, defense: 2, reward: { gold: 30, xp: 40 }, desc: 'Ágil y esquivo; aguanta más que una sombra.' },
+  { id: 'ent', name: 'Ent del Desorden', hp: 220, defense: 4, reward: { gold: 80, xp: 110 }, boss: true, shieldAt: 0.5, categoriesNeeded: 2, desc: 'Jefe: su corteza se rompe con actividades de 2 categorías distintas.' },
+  { id: 'arpia', name: 'Arpía de la Duda', hp: 200, defense: 5, reward: { gold: 60, xp: 90 }, desc: 'Defensa alta: los bonos de penetración ayudan.' },
+  { id: 'dragon_ceniza', name: 'Dragón de Ceniza', hp: 380, defense: 7, reward: { gold: 150, xp: 220 }, boss: true, shieldAt: 0.5, categoriesNeeded: 3, desc: 'Jefe: su escudo exige actividades de 3 categorías distintas.' },
+  { id: 'centinela', name: 'Centinela de Cristal', hp: 320, defense: 8, reward: { gold: 110, xp: 160 }, desc: 'Muy resistente; prepara tus habilidades.' },
+  { id: 'rey_cristal', name: 'Rey de Cristal', hp: 560, defense: 10, reward: { gold: 250, xp: 380 }, boss: true, shieldAt: 0.5, categoriesNeeded: 3, desc: 'Jefe final del mapa: escudo de 3 categorías distintas.' },
 ];
 
 export function defaults(): AppData {
@@ -45,7 +51,7 @@ export function migrate(x: any): AppData {
   const d: any = { ...base, ...x, settings: { ...base.settings, ...(x.settings ?? {}), auto: { ...base.settings.auto, ...(x.settings?.auto ?? {}) } } };
   const st = d.state ?? base.state; d.state = st;
   st.effects ??= []; st.attackCounter ??= 0; st.inventory ??= {}; st.equipment ??= {};
-  st.talents ??= {}; st.spec ??= null;
+  st.talents ??= {}; st.spec ??= null; st.goals ??= [];
   if (st.character) { st.character.classId ??= d.settings.classId; st.character.familiar ??= 'lobo'; st.character.maxHpFlat ??= 0; st.character.maxHpPct ??= 0; }
   if (st.enemy) st.enemy.categoriesSeen ??= [];
   d.activities = (d.activities ?? []).map((a: any) => ({ days: [], paused: false, start: '', ...a }));

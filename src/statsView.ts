@@ -1,0 +1,16 @@
+import type { AppData } from './store.ts';
+import { today } from './game.ts';
+import { compliance, calendar, streaks, categories, perHabit, review, lastDays } from './stats.ts';
+import type { DayInfo } from './stats.ts';
+
+const pct = (p: number | null) => (p === null ? 'sin datos' : `${p}%`);
+const colour = (i: DayInfo) => (i.ratio === null ? '#e5e7eb' : i.ratio === 0 ? '#fecaca' : i.ratio < 0.5 ? '#fde68a' : i.ratio < 1 ? '#bbf7d0' : '#34d399');
+
+export function viewEstadisticas(d: AppData, esc: (s: string) => string): string {
+  const end = today(d);
+  const c7 = compliance(d, lastDays(end, 7)); const c30 = compliance(d, lastDays(end, 30));
+  const st = streaks(d, end); const cal = calendar(d, end); const rv = review(d, end);
+  const cats = categories(d, end); const ph = perHabit(d, end);
+  const li = (items: string[], empty: string) => (items.length ? `<ul class='log'>${items.map(x => `<li>${x}</li>`).join('')}</ul>` : `<p class='hint'>${empty}</p>`);
+  return `<button class='ghost' data-tab='hoy'>← Volver a Hoy</button><h2>Estadísticas</h2><div class='card'><h3>Cumplimiento</h3><p>Últimos 7 días: <strong>${pct(c7.pct)}</strong> (${c7.done}/${c7.scheduled})</p><p>Últimos 30 días: <strong>${pct(c30.pct)}</strong> (${c30.done}/${c30.scheduled})</p><p class='hint'>Se cuentan hábitos y rutinas de los días en que tocaban. Las actividades en pausa, los días no aplicables y los días de vacaciones sin actividad no cuentan en contra.</p></div><div class='card'><h3>Racha</h3><p>Racha actual: <strong>${st.current}</strong> días · Mejor racha: <strong>${st.best}</strong> · Días activos: <strong>${st.active}</strong></p><p class='hint'>Un día cuenta si registras al menos una actividad. Hoy no rompe la racha hasta que termine el día, y las vacaciones no la rompen.</p></div><div class='card'><h3>Calendario (28 días)</h3><div class='cal' role='img' aria-label='Calendario de los últimos 28 días'>${cal.map(i => `<span title='${i.day}' style='background:${colour(i)}'>${i.day.slice(8)}</span>`).join('')}</div><p class='hint'>Gris: sin actividades que tocaran o vacaciones. Rojo: ninguna. Amarillo: menos de la mitad. Verde claro: más de la mitad. Verde: todas.</p></div><div class='card'><h3>Categorías (30 días)</h3>${li(cats.map(([k, v]) => `${esc(k)}: ${v}`), 'Aún no hay registros.')}</div><div class='card'><h3>Evolución por hábito (4 semanas, de la más antigua a la actual)</h3>${li(ph.map(h => `${esc(h.name)}: ${h.weeks.map(pct).join(' → ')}`), 'Aún no tienes hábitos ni rutinas.')}</div><div class='card'><h3>Revisión semanal</h3><p>Completado: <strong>${rv.compliance.done}</strong> de ${rv.compliance.scheduled} (${pct(rv.compliance.pct)}).</p><h4>Pendiente hoy</h4>${li(rv.pending.map(esc), 'Nada pendiente hoy.')}<h4>Tareas abiertas</h4>${li(rv.tasks.map(esc), 'Sin tareas abiertas.')}<h4>Frecuencias flexibles</h4>${li(rv.weekly.map(w => `${esc(w.name)}: ${w.count}/${w.target} en 7 días`), 'No tienes hábitos con frecuencia semanal.')}<h4>Hábitos que quizá convenga simplificar</h4>${li(rv.simplify.map(s => `${esc(s.name)}: ${s.done} de ${s.sched} días. Opción: reducir sus días o dividirlo en pasos más pequeños.`), 'Ninguno: vas bien.')}<p class='hint'>Son solo sugerencias; la app no cambia nada por su cuenta.</p></div>`;
+}

@@ -1,0 +1,2 @@
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+.cal span{border-radius:6px;padding:6px 0;text-align:center;font-size:.75rem;color:#1f2937}
