@@ -1,0 +1,34 @@
+.art{display:block;max-width:100%}
+.art-hero{width:min(52vw,210px);margin:0 auto}
+.art-mini{width:56px;height:75px;flex:none}
+.art-icon{width:44px;height:44px;flex:none}
+.art-enemy{width:min(70vw,260px);margin:.5rem auto}
+.ico-row{display:flex;gap:.75rem;align-items:flex-start}
+.ico-row>div{flex:1;min-width:0}
+.ico-li{display:flex;gap:.5rem;align-items:center}
+.anim{transform-box:fill-box;transform-origin:center}
+@keyframes a-bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-2px)}}
+@keyframes a-glow{0%,100%{opacity:.5}50%{opacity:1}}
+@keyframes a-sway{0%,100%{transform:rotate(-2deg)}50%{transform:rotate(2deg)}}
+@keyframes a-swing{0%,100%{transform:rotate(-6deg)}50%{transform:rotate(6deg)}}
+@keyframes a-flapl{0%,100%{transform:rotate(8deg)}50%{transform:rotate(-14deg)}}
+@keyframes a-flapr{0%,100%{transform:rotate(-8deg)}50%{transform:rotate(14deg)}}
+@keyframes a-wobble{0%,100%{transform:scale(1,1)}50%{transform:scale(1.04,.96)}}
+@keyframes a-twinkle{0%,100%{opacity:.25}50%{opacity:1}}
+@keyframes a-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-8px)}}
+@keyframes a-breathe{0%,100%{transform:scale(1)}50%{transform:scale(1.03)}}
+.a-bob{animation:a-bob 2.6s ease-in-out infinite}
+.a-glow{animation:a-glow 1.8s ease-in-out infinite}
+.a-sway{animation:a-sway 3s ease-in-out infinite}
+.a-swingL{animation:a-swing 3.2s ease-in-out infinite;transform-origin:50% 0}
+.a-swingR{animation:a-swing 3.2s ease-in-out infinite reverse;transform-origin:50% 0}
+.a-flapL{animation:a-flapl 1.6s ease-in-out infinite;transform-origin:100% 60%}
+.a-flapR{animation:a-flapr 1.6s ease-in-out infinite;transform-origin:0% 60%}
+.a-wobble{animation:a-wobble 2.4s ease-in-out infinite}
+.a-twinkle{animation:a-twinkle 2s ease-in-out infinite}
+.a-float{animation:a-float 3.4s ease-in-out infinite}
+.a-breathe{animation:a-breathe 3.6s ease-in-out infinite}
+.d2{animation-delay:.7s}
+.d3{animation-delay:1.3s}
+body.reduced .anim{animation:none!important}
+@media (prefers-reduced-motion:reduce){.anim{animation:none!important}}

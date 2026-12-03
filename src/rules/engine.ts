@@ -10,13 +10,15 @@ export interface Character {
   skillPoints: number; resource: number; resourceToday: number; resourceDay: string; exhausted: boolean;
   classId: ClassId; familiar: Familiar; maxHpFlat: number; maxHpPct: number;
 }
-export interface Enemy { id: string; hp: number; maxHp: number; defense: number; defeated: boolean; reward: { gold: number; xp: number }; categoriesSeen: string[]; boss?: boolean; shieldAt?: number; categoriesNeeded?: number }
+export interface Enemy { id: string; hp: number; maxHp: number; defense: number; defeated: boolean; reward: { gold: number; xp: number }; categoriesSeen: string[]; boss?: boolean; shieldAt?: number; categoriesNeeded?: number; goalId?: string }
+export interface Milestone { id: string; name: string; done: boolean }
+export interface Goal { id: string; name: string; due?: string; difficulty: Difficulty; milestones: Milestone[]; withBoss: boolean; completed: boolean; createdAt: string }
 export interface GameState {
   character: Character; enemy: Enemy | null;
   rewardedFraction: Record<string, number>; penalized: Record<string, true>;
   penaltyToday: number; penaltyDay: string;
   effects: Effect[]; attackCounter: number; inventory: Record<string, number>; equipment: Record<string, string>;
-  talents: Record<string, number>; spec: string | null;
+  talents: Record<string, number>; spec: string | null; goals: Goal[];
   ledger: LedgerEntry[]; opIds: Record<string, true>;
 }
 export type Snapshot = Omit<GameState, 'ledger' | 'opIds'>;
@@ -78,7 +80,7 @@ export function dayKey(iso: string, tz: string, resetHour: number): string {
 
 const snap = (s: GameState): Snapshot => { const { ledger, opIds, ...rest } = s; return structuredClone(rest); };
 
-function mutate(prev: GameState, opId: string, kind: string, at: string, fn: (s: GameState) => string | { error: string }): OpResult {
+export function mutate(prev: GameState, opId: string, kind: string, at: string, fn: (s: GameState) => string | { error: string }): OpResult {
   if (prev.opIds[opId]) return { state: prev, message: '' };
   const s = structuredClone(prev); const before = snap(prev); const r = fn(s);
   if (typeof r !== 'string') return { state: prev, error: r.error, message: r.error };
@@ -180,6 +182,14 @@ export function logActivity(prev: GameState, i: LogInput): LogResult {
     let dmg = d.total; let shield = '';
     if (e.shieldAt !== undefined && e.categoriesSeen.length < (e.categoriesNeeded ?? 0)) {
       const floor = Math.ceil(e.maxHp * e.shieldAt); dmg = Math.max(0, Math.min(dmg, e.hp - floor)); shield = ' (escudo activo: completa una actividad de otra categoría para romperlo)';
+    }
+    if (e.goalId) {
+      const g = (s.goals ?? []).find(x => x.id === e.goalId);
+      if (g && !g.completed) {
+        const rem = g.milestones.filter(m => !m.done).length;
+        const floor = Math.ceil(e.maxHp * rem / g.milestones.length);
+        if (e.hp - dmg < floor) { dmg = Math.max(0, e.hp - floor); shield += ' (fase del objetivo: confirma el siguiente hito para avanzar)'; }
+      }
     }
     damage = Math.min(dmg, e.hp); e.hp -= damage;
     if (barrierGain > 0) { const cap = Math.floor(c.maxHp * 15 / 100); if (c.barrier < cap) c.barrier = Math.min(cap, c.barrier + Math.floor(c.maxHp * barrierGain / 100)); }
@@ -374,5 +384,5 @@ export function undo(prev: GameState, opId: string, cascade = false): GameState 
 
 export function newState(): GameState {
   return { character: { level: 1, xp: 0, gold: 0, hp: 50, maxHp: 50, barrier: 0, skillPoints: 0, resource: 0, resourceToday: 0, resourceDay: '', exhausted: false, classId: 'guerrero', familiar: 'lobo', maxHpFlat: 0, maxHpPct: 0 },
-    enemy: null, rewardedFraction: {}, penalized: {}, penaltyToday: 0, penaltyDay: '', effects: [], attackCounter: 0, inventory: {}, equipment: {}, talents: {}, spec: null, ledger: [], opIds: {} };
+    enemy: null, rewardedFraction: {}, penalized: {}, penaltyToday: 0, penaltyDay: '', effects: [], attackCounter: 0, inventory: {}, equipment: {}, talents: {}, spec: null, goals: [], ledger: [], opIds: {} };
 }
