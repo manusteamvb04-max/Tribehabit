@@ -2,11 +2,13 @@ import './style.css';
 import { load, save, defaults, demoData, CLASSES, CATEGORIES, ENEMIES, DAYS, exportJson, importJson, activeProfile, switchProfile } from './store.ts';
 import type { AppData, Activity, ActType } from './store.ts';
 import { addProgress, undoLast, processPending, applyOp, doRest, startEncounter, keyFor, today, isScheduled, changeClassData, reduction } from './game.ts';
-import { xpForNext, attackStat, defenseStat, castSkill, buyItem, sellItem, equipItem, unequipItem, usePotion, setFamiliar, simulateSkill } from './rules/engine.ts';
+import { xpForNext, attackStat, defenseStat, castSkill, buyItem, sellItem, equipItem, unequipItem, usePotion, setFamiliar, simulateSkill, skillCost, spendTalent, resetTalents, chooseSpec } from './rules/engine.ts';
 import { CONFIG } from './rules/config.ts';
 import type { Difficulty, ClassId, Mode, Familiar } from './rules/config.ts';
 import { SKILLS, EFFECT_DEFS, passives } from './rules/skills.ts';
 import { ITEMS, gearStats } from './rules/items.ts';
+import { computeMods } from './rules/talents.ts';
+import { viewTalentos } from './talentsView.ts';
 
 let data: AppData = load();
 let tab = 'hoy'; let msg = ''; let menuId = '';
@@ -59,15 +61,17 @@ function viewAventura() {
 function viewHeroe() {
   const c = data.state.character; const cl = CLASSES[c.classId]; const g = gearStats(data.state.equipment); const p = passives(c.classId, c.familiar, data.settings.mode);
   const en = data.state.enemy; const rel = data.settings.mode === 'relajado';
+  const tm = computeMods(data.state.talents ?? {}, data.state.spec ?? null, c.classId);
   const skills = SKILLS.filter(s => s.classId === c.classId).map(s => {
+    const cost = skillCost(data.state, s);
     const locked = c.level < s.unlock; const ready = !!s.effect && data.state.effects.some(e => e.id === (rel && s.defensive ? 'radiant' : s.effect));
-    const can = !locked && c.resource >= s.cost && !ready;
+    const can = !locked && c.resource >= cost && !ready;
     const est = s.effect === 'furtive' ? (en && !en.defeated ? ` Bonificación ahora: +${en.hp > en.maxHp / 2 ? 50 : 25}%.` : ' Sin enemigo activo: no se consumirá.') : '';
     const alt = rel && s.defensive ? ' Modo Relajado: prepara Impulso ofensivo (+20% de daño en el siguiente ataque).' : '';
-    return `<div class='card' ${locked ? "style='opacity:.65'" : ''}><strong>${esc(s.name)}</strong> · coste ${s.cost} ${cl.resource}${locked ? ` · se desbloquea en el nivel ${s.unlock}` : ''}<p class='hint'>${esc(s.desc)}${est}${alt}</p><div class='row'><button data-act='cast' data-id='${s.id}' ${can ? '' : 'disabled'}>${ready ? 'Preparada' : 'Preparar'}</button><button class='ghost' data-act='sim' data-id='${s.id}'>Probar en entrenamiento</button></div></div>`;
+    return `<div class='card' ${locked ? "style='opacity:.65'" : ''}><strong>${esc(s.name)}</strong> · coste ${cost} ${cl.resource}${locked ? ` · se desbloquea en el nivel ${s.unlock}` : ''}<p class='hint'>${esc(s.desc)}${est}${alt}</p><div class='row'><button data-act='cast' data-id='${s.id}' ${can ? '' : 'disabled'}>${ready ? 'Preparada' : 'Preparar'}</button><button class='ghost' data-act='sim' data-id='${s.id}'>Probar en entrenamiento</button></div></div>`;
   }).join('');
   const eq = Object.entries(data.state.equipment).map(([slot, id]) => `<li>${esc(slot)}: ${esc(ITEMS.find(i => i.id === id)?.name ?? id)} <button class='ghost' data-act='unequip' data-id='${slot}'>Quitar</button></li>`).join('');
-  return `<h2>Héroe</h2>${header()}<div class='card'><h3>Combate</h3><p>Ataque: ${attackStat(c.level, g.attack)} (base ${CONFIG.attackFormula.base} + nivel × ${CONFIG.attackFormula.perLevel} + equipo ${g.attack})</p><p>Defensa: ${defenseStat(c.level, g.defense)} (nivel × ${CONFIG.attackFormula.defensePerLevel} redondeado abajo + equipo ${g.defense})</p><p>Reducción de daño total: ${reduction(data)}% (máximo ${CONFIG.health.maxReductionPct}%)</p><p>Puntos de habilidad: ${c.skillPoints} (el árbol de talentos llega en el bloque B)</p></div><div class='card'><h3>Pasiva: ${esc(p.name)}</h3><p>${esc(p.desc)}</p></div><h3>Habilidades</h3><p class='hint'>Activas en los niveles 1 y 3; definitiva en el nivel 15. Las bonificaciones de daño se suman y el total adicional tiene un tope del 100%. Puedes probar cualquiera en el entrenamiento sin cambiar tus datos.</p>${skills}<h3>Preparadas</h3>${effectsHtml()}<div class='card'><h3>Equipo</h3><ul class='log'>${eq || '<li>Nada equipado</li>'}</ul></div><p class='hint'>Especializaciones, talentos y automatización: pendientes (bloques B y C).</p>`;
+  return `<h2>Héroe</h2>${header()}<div class='card'><h3>Combate</h3><p>Ataque: ${attackStat(c.level, g.attack)} (base ${CONFIG.attackFormula.base} + nivel × ${CONFIG.attackFormula.perLevel} + equipo ${g.attack})</p><p>Defensa: ${defenseStat(c.level, g.defense)} (nivel × ${CONFIG.attackFormula.defensePerLevel} redondeado abajo + equipo ${g.defense})</p><p>Reducción de daño total: ${Math.min(CONFIG.health.maxReductionPct, reduction(data) + tm.red)}% (máximo ${CONFIG.health.maxReductionPct}%)</p><p>Puntos de habilidad: ${c.skillPoints}</p><button data-tab='talentos'>Talentos y especialización</button></div><div class='card'><h3>Pasiva: ${esc(p.name)}</h3><p>${esc(p.desc)}</p></div><h3>Habilidades</h3><p class='hint'>Activas en los niveles 1 y 3; definitiva en el nivel 15. Las bonificaciones de daño se suman y el total adicional tiene un tope del 100%. Puedes probar cualquiera en el entrenamiento sin cambiar tus datos.</p>${skills}<h3>Preparadas</h3>${effectsHtml()}<div class='card'><h3>Equipo</h3><ul class='log'>${eq || '<li>Nada equipado</li>'}</ul></div><p class='hint'>Automatización de habilidades: pendiente (bloque C).</p>`;
 }
 
 function viewTienda() {
@@ -79,7 +83,7 @@ function viewTienda() {
 
 function viewAjustes() {
   const s = data.settings; const demo = activeProfile() === 'demo';
-  return `<h2>Ajustes</h2><form id='setf' class='card form'><label>Nombre<input name='name' value='${esc(s.name)}' maxlength='30'></label><label>Clase<select name='classId'>${Object.entries(CLASSES).map(([k, v]) => `<option value='${k}' ${k === s.classId ? 'selected' : ''}>${v.name}</option>`).join('')}</select></label><label>Familiar (solo Invocador)<select name='familiar'>${(['lobo', 'golem', 'luciernaga'] as Familiar[]).map(f => `<option value='${f}' ${f === data.state.character.familiar ? 'selected' : ''}>${f}</option>`).join('')}</select></label><label>Modo<select name='mode'>${Object.entries(MODES).map(([k, v]) => `<option value='${k}' ${k === s.mode ? 'selected' : ''}>${v}</option>`).join('')}</select></label><p class='hint'>Solo se penalizan tareas con fecha vencida y rutinas no cumplidas, como máximo el 20% de la salud máxima por día y sin ataques retroactivos. No se pierden niveles ni objetos. Relajado no causa daño.</p><label>Hora de reinicio diario<input name='resetHour' type='number' min='0' max='23' value='${s.resetHour}'></label><label>Modo vacaciones hasta (sin consecuencias)<input name='vacationUntil' type='date' value='${esc(s.vacationUntil)}'></label><label class='chk'><input name='paused' type='checkbox' ${s.paused ? 'checked' : ''}> Pausa general (sin consecuencias)</label><label class='chk'><input name='reducedMotion' type='checkbox' ${s.reducedMotion ? 'checked' : ''}> Reducir movimiento</label><button type='submit'>Guardar</button></form><div class='card'><h3>Datos</h3><p class='hint'>Se guardan solo en este dispositivo. No es una copia de seguridad: Safari puede borrarlos. Exporta de vez en cuando.</p><div class='row'><button data-act='export'>Exportar JSON</button><button data-act='import'>Importar JSON</button><button class='danger' data-act='reset'>Borrar este perfil</button></div><input id='file' type='file' accept='application/json' hidden></div><div class='card'><h3>Perfil de demostración</h3><p class='hint'>${demo ? 'Estás en el perfil demo. Tu perfil real no se toca.' : 'El demo es un perfil aparte; no se mezcla con el tuyo.'}</p><button data-act='profile'>${demo ? 'Volver a mi perfil real' : 'Abrir perfil demo'}</button></div><p class='hint'>Recordatorios: no implementados. Los avisos fiables en iPhone requieren una app nativa o un servidor de notificaciones.</p>`;
+  return `<h2>Ajustes</h2><form id='setf' class='card form'><label>Nombre<input name='name' value='${esc(s.name)}' maxlength='30'></label><label>Clase<select name='classId'>${Object.entries(CLASSES).map(([k, v]) => `<option value='${k}' ${k === s.classId ? 'selected' : ''}>${v.name}</option>`).join('')}</select></label><label>Familiar (solo Invocador)<select name='familiar'>${(['lobo', 'golem', 'luciernaga'] as Familiar[]).map(f => `<option value='${f}' ${f === data.state.character.familiar ? 'selected' : ''}>${f}</option>`).join('')}</select></label><label>Modo<select name='mode'>${Object.entries(MODES).map(([k, v]) => `<option value='${k}' ${k === s.mode ? 'selected' : ''}>${v}</option>`).join('')}</select></label><p class='hint'>Solo se penalizan tareas con fecha vencida y rutinas no cumplidas, como máximo el 20% de la salud máxima por día y sin ataques retroactivos. No se pierden niveles ni objetos. Relajado no causa daño. Al cambiar de clase se devuelven los puntos de talento.</p><label>Hora de reinicio diario<input name='resetHour' type='number' min='0' max='23' value='${s.resetHour}'></label><label>Modo vacaciones hasta (sin consecuencias)<input name='vacationUntil' type='date' value='${esc(s.vacationUntil)}'></label><label class='chk'><input name='paused' type='checkbox' ${s.paused ? 'checked' : ''}> Pausa general (sin consecuencias)</label><label class='chk'><input name='reducedMotion' type='checkbox' ${s.reducedMotion ? 'checked' : ''}> Reducir movimiento</label><button type='submit'>Guardar</button></form><div class='card'><h3>Datos</h3><p class='hint'>Se guardan solo en este dispositivo. No es una copia de seguridad: Safari puede borrarlos. Exporta de vez en cuando.</p><div class='row'><button data-act='export'>Exportar JSON</button><button data-act='import'>Importar JSON</button><button class='danger' data-act='reset'>Borrar este perfil</button></div><input id='file' type='file' accept='application/json' hidden></div><div class='card'><h3>Perfil de demostración</h3><p class='hint'>${demo ? 'Estás en el perfil demo. Tu perfil real no se toca.' : 'El demo es un perfil aparte; no se mezcla con el tuyo.'}</p><button data-act='profile'>${demo ? 'Volver a mi perfil real' : 'Abrir perfil demo'}</button></div><p class='hint'>Recordatorios: no implementados. Los avisos fiables en iPhone requieren una app nativa o un servidor de notificaciones.</p>`;
 }
 
 function viewOnboarding() {
@@ -90,9 +94,9 @@ const TABS: [string, string][] = [['hoy', 'Hoy'], ['aventura', 'Aventura'], ['he
 function render() {
   document.body.classList.toggle('reduced', data.settings.reducedMotion);
   if (!data.settings.onboarded) { app.innerHTML = `<main>${viewOnboarding()}</main>`; bindForms(); return; }
-  const views: Record<string, () => string> = { hoy: viewHoy, add: viewAdd, aventura: viewAventura, heroe: viewHeroe, tienda: viewTienda, ajustes: viewAjustes };
+  const views: Record<string, () => string> = { hoy: viewHoy, add: viewAdd, aventura: viewAventura, heroe: viewHeroe, talentos: () => viewTalentos(data, esc), tienda: viewTienda, ajustes: viewAjustes };
   const demo = activeProfile() === 'demo' ? `<div class='toast'>PERFIL DEMO: los cambios no afectan a tu perfil real.</div>` : '';
-  app.innerHTML = `<main>${demo}${msg ? `<div class='toast' role='status'>${esc(msg)}</div>` : ''}${views[tab]()}</main><nav aria-label='Principal'>${TABS.map(([k, l]) => `<button data-tab='${k}' ${tab === k ? "aria-current='page'" : ''}>${l}</button>`).join('')}</nav>`;
+  app.innerHTML = `<main>${demo}${msg ? `<div class='toast' role='status'>${esc(msg)}</div>` : ''}${views[tab]()}</main><nav aria-label='Principal'>${TABS.map(([k, l]) => `<button data-tab='${k}' ${tab === k || (tab === 'talentos' && k === 'heroe') ? "aria-current='page'" : ''}>${l}</button>`).join('')}</nav>`;
   bindForms();
 }
 
@@ -112,7 +116,7 @@ function bindForms() {
   f('setf')?.addEventListener('submit', e => {
     e.preventDefault(); const fd = new FormData(f('setf')!);
     const newClass = fd.get('classId') as ClassId;
-    if (newClass !== data.state.character.classId && data.state.effects.length && !confirm('Tienes habilidades preparadas: se descartarán al cambiar de clase. ¿Continuar?')) return;
+    if (newClass !== data.state.character.classId && (data.state.effects.length || Object.keys(data.state.talents ?? {}).length) && !confirm('Al cambiar de clase se descartarán las habilidades preparadas y se devolverán los puntos de talento. ¿Continuar?')) return;
     let nd: AppData = { ...data, settings: { ...data.settings, name: String(fd.get('name')), mode: fd.get('mode') as Mode, resetHour: Math.min(23, Math.max(0, Number(fd.get('resetHour')) || 0)), vacationUntil: String(fd.get('vacationUntil') || ''), paused: fd.get('paused') === 'on', reducedMotion: fd.get('reducedMotion') === 'on' } };
     nd = { ...nd, state: setFamiliar(nd.state, fd.get('familiar') as Familiar) };
     if (newClass !== data.state.character.classId) nd = changeClassData(nd, newClass, true);
@@ -136,6 +140,9 @@ app.addEventListener('click', ev => {
   else if (act === 'enc') { const e = data.state.enemy; if (e && !e.defeated && !confirm('Ya tienes un enemigo activo. ¿Cambiar de encuentro? Se pierde el progreso de ese enemigo.')) return; commit(startEncounter(data, id), 'Encuentro iniciado'); }
   else if (act === 'cast') op((s, o, m, at) => castSkill(s, o, id, m, at));
   else if (act === 'sim') { msg = simulateSkill(data.state, id, data.settings.mode); render(); }
+  else if (act === 'tal') op((s, o, _m, at) => spendTalent(s, o, id, at));
+  else if (act === 'talreset') { if (confirm('Se devolverán todos los puntos gastados. No cura ni regenera recursos. ¿Continuar?')) op((s, o, _m, at) => resetTalents(s, o, at)); }
+  else if (act === 'spec') { if (data.state.spec && !confirm('Cambiar de especialización devuelve los puntos de sus talentos. ¿Continuar?')) return; op((s, o, _m, at) => chooseSpec(s, o, id, at)); }
   else if (act === 'buy') op((s, o, _m, at) => buyItem(s, o, id, at));
   else if (act === 'sell') op((s, o, _m, at) => sellItem(s, o, id, at));
   else if (act === 'equip') op((s, o, _m, at) => equipItem(s, o, id, at));

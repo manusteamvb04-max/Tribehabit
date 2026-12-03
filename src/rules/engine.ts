@@ -1,8 +1,9 @@
 import { CONFIG } from './config.ts';
 import type { Difficulty, ClassId, Familiar, Mode } from './config.ts';
 import { EFFECT_DEFS, SKILLS, passives } from './skills.ts';
-import type { Effect, EffectKind } from './skills.ts';
+import type { Effect, EffectKind, SkillDef } from './skills.ts';
 import { ITEMS, gearStats } from './items.ts';
+import { computeMods, allTalents, SPECS, MAX_RANK, TREE_LEVEL, SPEC_LEVEL, GOLD_CAP } from './talents.ts';
 
 export interface Character {
   level: number; xp: number; gold: number; hp: number; maxHp: number; barrier: number;
@@ -15,6 +16,7 @@ export interface GameState {
   rewardedFraction: Record<string, number>; penalized: Record<string, true>;
   penaltyToday: number; penaltyDay: string;
   effects: Effect[]; attackCounter: number; inventory: Record<string, number>; equipment: Record<string, string>;
+  talents: Record<string, number>; spec: string | null;
   ledger: LedgerEntry[]; opIds: Record<string, true>;
 }
 export type Snapshot = Omit<GameState, 'ledger' | 'opIds'>;
@@ -39,6 +41,18 @@ export function addXp(c: Character, amount: number): { levelsGained: number } {
     recalcMaxHp(c);
   }
   return { levelsGained: gained };
+}
+
+const modsOf = (s: GameState) => computeMods(s.talents ?? {}, s.spec ?? null, s.character.classId);
+export const spentPoints = (s: GameState) => Object.values(s.talents ?? {}).reduce((a, b) => a + b, 0);
+export function skillCost(s: GameState, def: SkillDef): number {
+  if (def.unlock >= 15) return def.cost;
+  const m = modsOf(s);
+  return Math.max(10, def.cost - m.cost - (m.skillCost[def.id] ?? 0));
+}
+function syncHp(s: GameState) {
+  s.character.maxHpPct = passives(s.character.classId, s.character.familiar, 'aventura').hpBonusPct + modsOf(s).hp;
+  recalcMaxHp(s.character);
 }
 
 export interface DamageInput { base: number; bonusPct: number[]; magicPct?: number; defense: number; penetrationPct: number }
@@ -81,10 +95,11 @@ export function logActivity(prev: GameState, i: LogInput): LogResult {
   const delta = target - already;
   s.rewardedFraction[i.activityId] = target;
   const r = CONFIG.rewards[i.difficulty];
-  const c = s.character; const p = passives(c.classId, c.familiar, i.mode);
+  const c = s.character; const p = passives(c.classId, c.familiar, i.mode); const tm = modsOf(s);
+  const goldBonus = Math.min(GOLD_CAP, p.goldPct + tm.gold);
   if (c.resourceDay !== i.day) { c.resourceDay = i.day; c.resourceToday = 0; }
   const room = Math.max(0, CONFIG.resource.dailyCap - c.resourceToday);
-  const resGain = Math.min(CONFIG.resource.perActivity * delta * (1 + p.resourcePct / 100), room, CONFIG.resource.max - c.resource);
+  const resGain = Math.min(CONFIG.resource.perActivity * delta * (1 + (p.resourcePct + tm.res) / 100), room, CONFIG.resource.max - c.resource);
   c.resource += resGain; c.resourceToday += resGain;
   const xpInt = Math.round(r.xp * delta), goldInt = Math.round(r.gold * delta);
   c.gold += goldInt;
@@ -97,6 +112,7 @@ export function logActivity(prev: GameState, i: LogInput): LogResult {
     const base = Math.round((r.enemyDamage + attackStat(c.level, gear.attack)) * delta);
     const bonus: number[] = []; const notes: string[] = []; let magic = 0; let defMult = 1; let penExtra = 0; let barrierGain = 0;
     if (p.bonus) { bonus.push(p.bonus); notes.push('pasiva'); }
+    if (tm.dmg) { bonus.push(tm.dmg); notes.push('talentos'); }
     if (p.everyThird) { s.attackCounter += 1; if (s.attackCounter % 3 === 0) { bonus.push(25); notes.push('Ojo certero'); } }
     for (const ef of s.effects) {
       const def = EFFECT_DEFS[ef.id];
@@ -109,7 +125,7 @@ export function logActivity(prev: GameState, i: LogInput): LogResult {
       notes.push(def.label.split(':')[0]); ef.charges -= 1;
     }
     s.effects = s.effects.filter(ef => ef.charges > 0);
-    const d = computeDamage({ base, bonusPct: bonus, magicPct: magic, defense: e.defense * defMult, penetrationPct: p.penetration + penExtra });
+    const d = computeDamage({ base, bonusPct: bonus, magicPct: magic, defense: e.defense * defMult, penetrationPct: p.penetration + tm.pen + penExtra });
     let dmg = d.total; let shield = '';
     if (e.shieldAt !== undefined && e.categoriesSeen.length < (e.categoriesNeeded ?? 0)) {
       const floor = Math.ceil(e.maxHp * e.shieldAt); dmg = Math.max(0, Math.min(dmg, e.hp - floor)); shield = ' (escudo activo: completa una actividad de otra categoría para romperlo)';
@@ -118,7 +134,7 @@ export function logActivity(prev: GameState, i: LogInput): LogResult {
     if (barrierGain > 0) { const cap = Math.floor(c.maxHp * 15 / 100); if (c.barrier < cap) c.barrier = Math.min(cap, c.barrier + Math.floor(c.maxHp * barrierGain / 100)); }
     text += `; ${base} base` + (notes.length ? ` + ${d.extra} (${notes.join(', ')})` : '') + ` - ${d.def} defensa = ${damage}${shield}`;
     if (e.hp <= 0) {
-      e.defeated = true; defeated = true; c.gold += Math.round(e.reward.gold * (1 + p.goldPct / 100)); addXp(c, e.reward.xp);
+      e.defeated = true; defeated = true; c.gold += Math.round(e.reward.gold * (1 + goldBonus / 100)); addXp(c, e.reward.xp);
       s.effects = s.effects.filter(ef => EFFECT_DEFS[ef.id].scope !== 'enemy');
     }
   }
@@ -146,7 +162,7 @@ export function applyPenalties(prev: GameState, opId: string, misses: Miss[], mo
   let extraRed = 0;
   const gi = s.effects.findIndex(ef => ef.id === 'guard');
   if (gi >= 0 && total > 0) { extraRed = 50; s.effects.splice(gi, 1); }
-  const red = Math.min(reductionPct + extraRed, CONFIG.health.maxReductionPct);
+  const red = Math.min(reductionPct + extraRed + modsOf(s).red, CONFIG.health.maxReductionPct);
   let dmg = Math.round(total * (1 - red / 100));
   const maxBarrier = Math.floor(c.maxHp * CONFIG.health.maxBarrierPct / 100);
   c.barrier = Math.min(maxBarrier, c.barrier + Math.floor(c.maxHp * barrierPct / 100));
@@ -172,23 +188,24 @@ export function castSkill(prev: GameState, opId: string, skillId: string, mode: 
     const c = s.character; const def = SKILLS.find(x => x.id === skillId);
     if (!def || def.classId !== c.classId) return { error: 'Habilidad no disponible para tu clase' };
     if (c.level < def.unlock) return { error: `Se desbloquea en el nivel ${def.unlock}` };
-    if (c.resource < def.cost) return { error: 'Recurso insuficiente' };
+    const cost = skillCost(s, def); const tm = modsOf(s);
+    if (c.resource < cost) return { error: 'Recurso insuficiente' };
     const alt = mode === 'relajado' && !!def.defensive;
     if (!alt && def.kind === 'heal') {
       if (c.hp >= c.maxHp) return { error: 'La salud ya está completa: no se consume recurso' };
-      c.hp = Math.min(c.maxHp, c.hp + Math.ceil(c.maxHp * 0.15)); if (c.hp > 0) c.exhausted = false;
-      c.resource -= def.cost; return `${def.name}: salud recuperada`;
+      c.hp = Math.min(c.maxHp, c.hp + Math.ceil(c.maxHp * (15 + tm.heal) / 100)); if (c.hp > 0) c.exhausted = false;
+      c.resource -= cost; return `${def.name}: salud recuperada`;
     }
     if (!alt && def.kind === 'barrier') {
       if (c.barrier > 0) return { error: 'Ya tienes una barrera activa: no se acumula' };
-      c.barrier = Math.min(Math.floor(c.maxHp * CONFIG.health.maxBarrierPct / 100), Math.floor(c.maxHp * (def.barrierPct ?? 0) / 100));
-      c.resource -= def.cost; return `${def.name}: barrera de ${c.barrier}`;
+      c.barrier = Math.min(Math.floor(c.maxHp * CONFIG.health.maxBarrierPct / 100), Math.floor(c.maxHp * ((def.barrierPct ?? 0) + tm.barrier) / 100));
+      c.resource -= cost; return `${def.name}: barrera de ${c.barrier}`;
     }
     const kind: EffectKind = alt ? 'radiant' : def.effect!;
     if (s.effects.some(ef => ef.id === kind)) return { error: 'Esa habilidad ya está preparada' };
     const ed = EFFECT_DEFS[kind];
-    s.effects.push({ id: kind, charges: ed.charges, scope: ed.scope });
-    c.resource -= def.cost; return `${def.name} preparada`;
+    s.effects.push({ id: kind, charges: ed.charges + (ed.charges > 1 ? (tm.charge[def.id] ?? 0) : 0), scope: ed.scope });
+    c.resource -= cost; return `${def.name} preparada`;
   });
 }
 
@@ -203,6 +220,43 @@ export function simulateSkill(state: GameState, skillId: string, mode: Mode): st
   if (r.error) return `Simulación: ${r.error}`;
   const a = logActivity(r.state, { opId: 'sim-log', activityId: 'sim', difficulty: 'media', fraction: 1, at: 'sim', day: 'sim', category: 'sim', mode });
   return `Simulación con muñeco de entrenamiento (no cambia tus datos): ${r.message}. Ataque de dificultad media: ${a.explanation}`;
+}
+
+export function spendTalent(prev: GameState, opId: string, talentId: string, at: string): OpResult {
+  return mutate(prev, opId, 'talent', at, s => {
+    s.talents ??= {}; const c = s.character;
+    const t = allTalents(c.classId, s.spec ?? null).find(x => x.id === talentId);
+    if (!t) return { error: 'Talento no disponible' };
+    const isSpec = talentId.includes('.'); const need = isSpec ? SPEC_LEVEL : TREE_LEVEL;
+    if (c.level < need) return { error: `Se desbloquea en el nivel ${need}` };
+    if (c.skillPoints < 1) return { error: 'No tienes puntos de habilidad' };
+    const rank = s.talents[talentId] ?? 0;
+    if (rank >= MAX_RANK) return { error: 'Talento al máximo' };
+    s.talents[talentId] = rank + 1; c.skillPoints -= 1; syncHp(s);
+    return `${t.name}: rango ${rank + 1}`;
+  });
+}
+
+export function resetTalents(prev: GameState, opId: string, at: string): OpResult {
+  return mutate(prev, opId, 'talent', at, s => {
+    const n = spentPoints(s);
+    if (!n) return { error: 'No hay talentos que restablecer' };
+    s.character.skillPoints += n; s.talents = {}; syncHp(s);
+    return `Talentos restablecidos: ${n} puntos devueltos`;
+  });
+}
+
+export function chooseSpec(prev: GameState, opId: string, specId: string, at: string): OpResult {
+  return mutate(prev, opId, 'spec', at, s => {
+    const c = s.character; const sp = SPECS.find(x => x.id === specId);
+    if (!sp || sp.classId !== c.classId) return { error: 'Especialización no disponible para tu clase' };
+    if (c.level < SPEC_LEVEL) return { error: `Se desbloquea en el nivel ${SPEC_LEVEL}` };
+    if (s.spec === specId) return { error: 'Ya tienes esa especialización' };
+    s.talents ??= {}; let refund = 0;
+    for (const id of Object.keys(s.talents)) { if (id.includes('.')) { refund += s.talents[id]; delete s.talents[id]; } }
+    c.skillPoints += refund; s.spec = specId; syncHp(s);
+    return `Especialización: ${sp.name}` + (refund ? ` (${refund} puntos devueltos)` : '');
+  });
 }
 
 export function buyItem(prev: GameState, opId: string, itemId: string, at: string): OpResult {
@@ -257,6 +311,7 @@ export function usePotion(prev: GameState, opId: string, itemId: string, at: str
 export function changeClass(prev: GameState, classId: ClassId, mode: Mode, opId: string, at: string, record = true): OpResult {
   const run = (s: GameState): string | { error: string } => {
     const c = s.character; if (c.classId === classId) return { error: 'Ya es tu clase' };
+    c.skillPoints += spentPoints(s); s.talents = {}; s.spec = null;
     c.classId = classId; s.effects = []; c.maxHpPct = passives(classId, c.familiar, mode).hpBonusPct;
     for (const [slot, id] of Object.entries(s.equipment)) { const it = ITEMS.find(x => x.id === id); if (it?.classOnly && it.classOnly !== classId) delete s.equipment[slot]; }
     refreshGear(s); return 'Clase cambiada';
@@ -290,5 +345,5 @@ export function undo(prev: GameState, opId: string, cascade = false): GameState 
 
 export function newState(): GameState {
   return { character: { level: 1, xp: 0, gold: 0, hp: 50, maxHp: 50, barrier: 0, skillPoints: 0, resource: 0, resourceToday: 0, resourceDay: '', exhausted: false, classId: 'guerrero', familiar: 'lobo', maxHpFlat: 0, maxHpPct: 0 },
-    enemy: null, rewardedFraction: {}, penalized: {}, penaltyToday: 0, penaltyDay: '', effects: [], attackCounter: 0, inventory: {}, equipment: {}, ledger: [], opIds: {} };
+    enemy: null, rewardedFraction: {}, penalized: {}, penaltyToday: 0, penaltyDay: '', effects: [], attackCounter: 0, inventory: {}, equipment: {}, talents: {}, spec: null, ledger: [], opIds: {} };
 }

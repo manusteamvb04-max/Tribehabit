@@ -2,7 +2,7 @@ import { newState } from './rules/engine.ts';
 import type { GameState } from './rules/engine.ts';
 import type { Difficulty, ClassId, Mode } from './rules/config.ts';
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 const KEYS = { real: 'habitquest.profile.v1', demo: 'habitquest.demo.v1' };
 
 export type ActType = 'habit' | 'routine' | 'task';
@@ -45,6 +45,7 @@ export function migrate(x: any): AppData {
   const d: any = { ...base, ...x, settings: { ...base.settings, ...(x.settings ?? {}) } };
   const st = d.state ?? base.state; d.state = st;
   st.effects ??= []; st.attackCounter ??= 0; st.inventory ??= {}; st.equipment ??= {};
+  st.talents ??= {}; st.spec ??= null;
   if (st.character) { st.character.classId ??= d.settings.classId; st.character.familiar ??= 'lobo'; st.character.maxHpFlat ??= 0; st.character.maxHpPct ??= 0; }
   if (st.enemy) st.enemy.categoriesSeen ??= [];
   d.activities = (d.activities ?? []).map((a: any) => ({ days: [], paused: false, start: '', ...a }));
